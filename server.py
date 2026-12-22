@@ -1272,7 +1272,10 @@ def _whisper_piece(path):
         now = time.time()
         free = [m for m in WHISPER_MODELS if WHISPER_REST.get(m, 0) <= now]
         if not free:
-            time.sleep(max(0.5, min(WHISPER_REST.values()) - now))
+            wait = min(WHISPER_REST.values()) - now
+            if wait > 61:  # today's allowance is used up: no point in waiting
+                raise ClaudeUnavailable("groq daily limit")
+            time.sleep(max(0.5, wait))
             continue
         model = free[attempt % len(free)]
         try:
@@ -1290,7 +1293,7 @@ def _whisper_piece(path):
         last = f"{r.status_code}: {r.text[:120]}"
         if r.status_code == 429:
             wait = _reset_secs(r.headers.get("retry-after", "")) or _reset_secs(r.headers.get("x-ratelimit-reset-requests", "")) or 10
-            WHISPER_REST[model] = time.time() + min(wait, 60) + 0.3
+            WHISPER_REST[model] = time.time() + min(wait, 1800) + 0.3
         elif r.status_code >= 500:
             time.sleep(1.5)
         else:
@@ -2082,20 +2085,17 @@ def owner_usage(t: str = ""):
     except Exception:
         pass
     return {"hours_until_yesterday": hrs, "today_minutes": round(SM_SECONDS[0] / 60, 1), "credits_start": 100,
-            "voice_left": gv_left(), "voice_total": GV_DAILY * len(GV_MODELS),
             "voice_used": dict(GV["used"]), "voice_out": sorted(GV["out"])}
 
 
 # ---------------------------------------------------------------- Google's Saudi voice (free, a daily allowance)
-GV_MODELS = ["gemini-3.8-flash-tts", "gemini-3.1-flash-tts-preview", "gemini-2.5-flash-preview-tts",
-             "gemini-3.8-flash-lite-tts", "gemini-2.5-pro-preview-tts"]  # each model has its own daily allowance
+GV_MODELS = ["gemini-3.8-flash-tts", "gemini-3.8-flash-lite-tts", "gemini-3.1-flash-tts-preview"]  # same voice, own allowance each
 GV_VOICE = "Fenrir"
-GV_DAILY = 10
 GV = {"day": "", "used": {}, "out": set(), "busy": {}}
 GV_LOCK = threading.Lock()
 GV_SEM = threading.Semaphore(3)
 GV_DIR = DATA / "gvoice"
-GV_PUBLIC = os.environ.get("GV_PUBLIC", "0") == "1"
+GV_PUBLIC = os.environ.get("GV_PUBLIC", "1") == "1"  # Google's voice for everyone
 GV_NOTES = ("# AUDIO PROFILE: a Saudi man reading study notes aloud to a student, calm, warm and clear.\n"
             "### DIRECTOR'S NOTES\n"
             "Accent: native Saudi Arabic, the white (Najdi) Saudi accent, natural and easy; heavy lam in «الله» and «اللهم».\n"
@@ -2133,10 +2133,10 @@ def _gv_fresh():
         GV.update(day=_gv_day(), used={}, out=set(), busy={})
 
 
-def gv_left():
+def gv_all_out(models=None):
     with GV_LOCK:
         _gv_fresh()
-        return sum(0 if m in GV["out"] else max(0, GV_DAILY - GV["used"].get(m, 0)) for m in GV_MODELS)
+        return all(m in GV["out"] for m in (models or GV_MODELS))
 
 
 def _gv_text(sents, mode="notes"):
@@ -2160,60 +2160,68 @@ def _gv_call(text, mode="notes", only=None):
                                  "speechConfig": {"voiceConfig": {"prebuiltVoiceConfig": {"voiceName": GV_VOICE}}}}}
     if mode == "sys":
         body["systemInstruction"] = {"parts": [{"text": GV_NOTES.replace("#### TRANSCRIPT\n", "")}]}
-    busy_seen = False
+    t_start = time.time()
     for round_ in range(3):
         for m in (only or GV_MODELS):
-            with GV_LOCK:
-                _gv_fresh()
-                if m in GV["out"] or GV["used"].get(m, 0) >= GV_DAILY or GV["busy"].get(m, 0) > time.time():
-                    continue
-            t0 = time.time()
-            try:
-                with GV_SEM:
-                    r = requests.post(f"https://generativelanguage.googleapis.com/v1beta/models/{m}:generateContent",
-                                      headers={"x-goog-api-key": GEMINI_KEY}, json=body, timeout=(10, 40 + len(text) / 30))
-            except requests.exceptions.RequestException as e:
-                alog(f"[voice] {m} no answer {time.time() - t0:.0f}s {type(e).__name__}")
+            for attempt in range(3):  # the same version again before moving on, so the voice stays the same
                 with GV_LOCK:
-                    GV["busy"][m] = time.time() + 30
-                busy_seen = True
-                continue
-            alog(f"[voice] {m} {r.status_code} {time.time() - t0:.1f}s {len(text)} chars")
-            if r.status_code == 200:
+                    _gv_fresh()
+                    if m in GV["out"]:
+                        break
+                    wait = GV["busy"].get(m, 0) - time.time()
+                if wait > 25 or time.time() - t_start > 100:
+                    break
+                if wait > 0:
+                    time.sleep(wait)
+                t0 = time.time()
                 try:
-                    parts = r.json()["candidates"][0]["content"]["parts"]
-                    part = parts[0].get("inlineData") or parts[0].get("inline_data")
-                    pcm = base64.b64decode(part["data"])
-                    rate = int((re.search(r"rate=(\d+)", part.get("mimeType") or part.get("mime_type") or "") or [0, 24000])[1])
-                except Exception:
+                    with GV_SEM:
+                        r = requests.post(f"https://generativelanguage.googleapis.com/v1beta/models/{m}:generateContent",
+                                          headers={"x-goog-api-key": GEMINI_KEY}, json=body, timeout=(10, 40 + len(text) / 30))
+                except requests.exceptions.RequestException as e:
+                    alog(f"[voice] {m} no answer {time.time() - t0:.0f}s {type(e).__name__}")
+                    break
+                alog(f"[voice] {m} {r.status_code} {time.time() - t0:.1f}s {len(text)} chars")
+                if r.status_code == 200:
+                    try:
+                        parts = r.json()["candidates"][0]["content"]["parts"]
+                        part = parts[0].get("inlineData") or parts[0].get("inline_data")
+                        pcm = base64.b64decode(part["data"])
+                        rate = int((re.search(r"rate=(\d+)", part.get("mimeType") or part.get("mime_type") or "") or [0, 24000])[1])
+                    except Exception:
+                        break
                     with GV_LOCK:
-                        GV["busy"][m] = time.time() + 20
+                        GV["used"][m] = GV["used"].get(m, 0) + 1
+                    spoken = len(re.sub(r"[^\u0621-\u064AA-Za-z0-9]", "", text.split("#### TRANSCRIPT")[-1]))
+                    if len(pcm) / 2 / rate < spoken * 0.03:
+                        alog(f"[voice] {m} too short: {len(pcm) / 2 / rate:.0f}s for {spoken} letters")
+                        break
+                    return pcm, rate, m
+                low = r.text.lower()
+                if r.status_code == 429 and ("perday" in low or "per_day" in low or "per day" in low):
+                    with GV_LOCK:
+                        GV["out"].add(m)  # today's allowance of this version is used up
+                    lim = re.search(r'limit: (\d+)|"quotaValue":\s*"(\d+)"', r.text)
+                    alog(f"[voice] {m} used up for today (allowance {lim and (lim.group(1) or lim.group(2))}, ours {GV['used'].get(m, 0)})")
+                    break
+                if r.status_code == 429:  # too many this minute: wait for the same version
+                    d = re.search(r"retry in ([\d.]+)s", r.text) or re.search(r'"retryDelay":\s*"(\d+)', r.text)
+                    with GV_LOCK:
+                        GV["busy"][m] = time.time() + (min(25.0, float(d.group(1)) + 0.5) if d else 15.0)
+                    continue
+                if r.status_code in (500, 502, 503, 504):  # overloaded for a moment: try it again
+                    time.sleep(2)
                     continue
                 with GV_LOCK:
-                    GV["used"][m] = GV["used"].get(m, 0) + 1
-                spoken = len(re.sub(r"[^\u0621-\u064AA-Za-z0-9]", "", text.split("#### TRANSCRIPT")[-1]))
-                if len(pcm) / 2 / rate < spoken * 0.03:
-                    alog(f"[voice] {m} too short: {len(pcm) / 2 / rate:.0f}s for {spoken} letters")
-                    continue
-                return pcm, rate, m
-            msg = r.text
-            low = msg.lower()
-            with GV_LOCK:
-                if r.status_code == 429 and ("perday" in low or "per_day" in low or "per day" in low):
-                    GV["out"].add(m)  # today's allowance of this model is used up
-                elif r.status_code == 429:
-                    GV["busy"][m] = time.time() + 40  # too many this minute
-                    busy_seen = True
-                elif r.status_code in (500, 502, 503, 504):
-                    GV["busy"][m] = time.time() + 15
-                    busy_seen = True
-                else:
                     GV["busy"][m] = time.time() + 300
-                    alog(f"[voice] {m} {msg[:200]!r}")
-        if gv_left() == 0:
+                alog(f"[voice] {m} {r.text[:200]!r}")
+                break
+        if gv_all_out(only):
             raise VoiceLimit("limit")
-        time.sleep(4 + 4 * round_)
-    raise VoiceLimit("busy" if busy_seen else "limit")
+        if time.time() - t_start > 100:
+            break
+        time.sleep(3 + 3 * round_)
+    raise VoiceLimit("busy")
 
 
 def _gv_cuts(pcm, rate, sents):
@@ -2241,7 +2249,7 @@ def _gv_cuts(pcm, rate, sents):
             if L >= 8 and f0 > 3 and f < nf - 3:
                 cands.append(((f0 + f) / 2, L))
             f0 = -1
-    w = [len(re.sub(r"[^\u0621-\u064AA-Za-z0-9]", "", x)) + 6 for x in sents]
+    w = [len(re.sub(r"[^\u0621-\u064AA-Za-z]", "", x)) + 4 * len(re.findall(r"\d", x)) + 6 for x in sents]  # a digit is said as a word
     tot, cum, exp = sum(w), 0, []
     for i in range(n - 1):
         cum += w[i]
@@ -2261,7 +2269,7 @@ def _gv_cuts(pcm, rate, sents):
                 if prev == INF:
                     continue
                 d = (cands[j][0] - exp[i]) / unit
-                dp[i][j] = prev + d * d - 0.35 * math.log(cands[j][1])
+                dp[i][j] = prev + 0.05 * d * d - 0.35 * math.log(cands[j][1])  # weights tried against exact cuts
                 bk[i][j] = bj
         j = min(range(m), key=lambda j: dp[n - 2][j])
         if dp[n - 2][j] < INF:
@@ -2298,13 +2306,17 @@ def _gv_listen(pcm, rate):
     import requests
     if not GROQ_KEY:
         return None
+    if rate != 16000:
+        import audioop
+        pcm, rate = audioop.ratecv(pcm, 2, 1, rate, 16000, None)[0], 16000
     buf = io.BytesIO()
     with wave.open(buf, "wb") as wf:
         wf.setnchannels(1)
         wf.setsampwidth(2)
         wf.setframerate(rate)
         wf.writeframes(pcm)
-    for model in ("whisper-large-v3", "whisper-large-v3-turbo"):
+    # only the light listener: the main one's 100 requests a day are kept for the user's recordings
+    for model in ("whisper-large-v3-turbo",):
         try:
             r = requests.post("https://api.groq.com/openai/v1/audio/transcriptions",
                               headers={"Authorization": f"Bearer {GROQ_KEY}"},
@@ -2492,9 +2504,12 @@ async def gvoice(request: Request):
     try:
         clips, model = await asyncio.to_thread(gv_group, sents, mode, only, info, not (owner and j.get("fresh")))
     except VoiceLimit as e:
-        return JSONResponse({"error": "voice_" + str(e), "reset": _gv_reset_text(), "left": gv_left()},
+        return JSONResponse({"error": "voice_" + str(e), "reset": _gv_reset_text()},
                             status_code=429 if str(e) == "limit" else 503)
-    out = {"clips": [base64.b64encode(c).decode() for c in clips], "model": model, "left": gv_left()}
+    except Exception as e:
+        alog(f"[voice] failed: {e!r}"[:200])
+        return JSONResponse({"error": "voice_busy"}, status_code=503)
+    out = {"clips": [base64.b64encode(c).decode() for c in clips], "model": model}
     if info is not None:
         out["info"] = info
     return out

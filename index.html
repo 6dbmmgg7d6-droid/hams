@@ -1077,18 +1077,18 @@ function b64Blob(b64, type){ var bin = atob(b64), n = bin.length, u = new Uint8A
 function gErr(code, reset){ var e = new Error(code); e.gv = code; e.reset = reset; return e; }
 /* one request for the sentences from i on: small at the very start (sound in a few seconds),
    then bigger and bigger while what is ready plays */
-function gFetchGroup(i, ahead){
+function gFetchGroup(i, budget){
   var sents = P.sents, first = gKey(sents[i].say);
   if (gInflight[first]) return gInflight[first];
-  var budget = (!gWarm && ahead < 1) ? 260 : Math.max(700, Math.min(3500, ahead * 4));
   var group = [], chars = 0;
   for (var k = i; k < sents.length && group.length < 60; k++) {
     var kk = gKey(sents[k].say);
     if (k > i && (gInflight[kk] || gHave.has(kk) || gMem[kk])) break;
-    if (group.length && chars + sents[k].say.length > budget) break;
+    if (chars >= 45 && chars + sents[k].say.length > budget) break;
     group.push(k); chars += sents[k].say.length;
   }
   gGroups++;
+  var ok = false;
   var p = (async function(){
     var r = await fetch('/api/gvoice', { method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ sents: group.map(function(k){ return sents[k].say; }), t: gOwner() || undefined }) });
@@ -1098,10 +1098,13 @@ function gFetchGroup(i, ahead){
       var kk = gKey(sents[group[n]].say), blob = b64Blob(b64, 'audio/mpeg');
       gMem[kk] = blob; gHave.add(kk); gdbPut(kk, blob);
     });
-    gWarm = true;
+    gWarm = true; ok = true;
   })();
   group.forEach(function(k){ gInflight[gKey(sents[k].say)] = p; });
-  p.then(null, function(){}).then(function(){ gGroups--; group.forEach(function(k){ if (gInflight[gKey(sents[k].say)] === p) delete gInflight[gKey(sents[k].say)]; }); });
+  p.then(null, function(){}).then(function(){
+    gGroups--; group.forEach(function(k){ if (gInflight[gKey(sents[k].say)] === p) delete gInflight[gKey(sents[k].say)]; });
+    if (ok && P && P.sents === sents && P.playing) gAhead(P.idx - 1);  /* ask for the next group as soon as this one is in */
+  });
   return p;
 }
 function gUrl(i){
@@ -1111,7 +1114,12 @@ function gUrl(i){
       var kk = gKey(say), b = gMem[kk] || await gdbGet(kk);
       if (!b) {
         var ahead = 0; for (var k = P.idx; k < i; k++) ahead += P.sents[k].say.length;
-        await gFetchGroup(i, ahead);
+        var now = ahead < 1 && !gInflight[kk], moved = gWarm;
+        /* quick taps on «next» or along the bar: only the sentence the reader stays on is asked for */
+        if (now && moved) { await sleep(350); if (!P || P.idx !== i) throw gErr('moved'); now = !gInflight[kk]; }
+        var pr = gFetchGroup(i, now ? 90 : clamp(ahead * 4, 450, 3500));
+        if (now) gFollow(i, moved ? 2500 : 0);
+        await pr;
         b = gMem[kk];
       }
       if (!b) throw gErr('voice_busy');
@@ -1119,6 +1127,16 @@ function gUrl(i){
     })().catch(function(e){ delete loaded[key]; throw e; });
   }
   return loaded[key];
+}
+/* nothing was ready: the first piece is short (a quick start), and the piece after it is asked for right behind it */
+function gFollow(i, wait){
+  var sents = P.sents;
+  setTimeout(function(){
+    if (!P || P.sents !== sents || !P.playing || P.idx < i || P.idx > i + 3) return;
+    var k = i, chars = 0;
+    while (k < sents.length && (gInflight[gKey(sents[k].say)] || gHave.has(gKey(sents[k].say)))) { chars += sents[k].say.length; k++; }
+    if (k < sents.length && chars < 300) gFetchGroup(k, 450).catch(function(){});  /* enough is already on its way: no extra request */
+  }, wait);
 }
 /* ask for the next group while about three minutes of sound are still ready */
 function gAhead(my){
@@ -1129,18 +1147,21 @@ function gAhead(my){
     if (!(gHave.has(kk) || gMem[kk] || gInflight[kk])) break;
     chars += P.sents[k].say.length; k++;
   }
-  if (k >= P.sents.length || chars > 2200) return;
-  gFetchGroup(k, Math.max(chars, 1)).catch(function(){});
+  if (k >= P.sents.length || chars > 1200 * Math.max(1, P.speed)) return;
+  gFetchGroup(k, clamp(chars * 4, 450, 3500)).catch(function(){});  /* sized so it arrives before what is ready ends */
 }
 function gProblem(e, my){
   $('buffering').hidden = true;
   var limit = e.gv === 'voice_limit';
+  P.gTries = limit ? 0 : (P.gTries || 0) + 1;
+  var stop = limit || P.gTries >= 3;  /* never an endless wait */
   var box = $('p-err');
-  box.textContent = limit ? 'خلص رصيد صوت جوجل لليوم، ويرجع ' + (e.reset || 'بكرة') + '.' : 'صوت جوجل زحمة الحين، نعيد المحاولة بعد ثواني…';
+  box.textContent = limit ? 'خلص رصيد صوت جوجل لليوم، ويرجع ' + (e.reset || 'بكرة') + '.'
+    : stop ? 'صوت جوجل زحمة الحين. جرّب بعد شوي.' : 'صوت جوجل زحمة الحين، نعيد المحاولة بعد ثواني…';
   var b = document.createElement('button'); b.type = 'button'; b.className = 'alt'; b.textContent = 'كمّل بصوت حامد';
   b.addEventListener('click', function(){ S.gOff = true; showErr('p-err', ''); startRecording(); jump(P.idx, true); });
   box.appendChild(b); box.hidden = false;
-  if (limit) { P.playing = false; setPlaying(false); ui(); return; }
+  if (stop) { P.gTries = 0; P.playing = false; setPlaying(false); ui(); return; }
   waitTimer = setTimeout(function(){ if (P && P.playing && P.idx === my) { showErr('p-err', ''); playIdx(); } }, 8000);
 }
 async function gExport(){
@@ -1150,7 +1171,7 @@ async function gExport(){
       var kk = gKey(P.sents[i].say);
       if (!gHave.has(kk) && !gMem[kk]) {
         $('exp-note').textContent = 'نجهّز الشريط… ' + toAr(Math.round(100 * i / P.sents.length)) + '٪';
-        await gFetchGroup(i, 99999);
+        await gFetchGroup(i, 3500);
       }
     }
     var parts = [];
@@ -1195,11 +1216,13 @@ async function playIdx(){
   if (P.sents[my].page !== P.viewPage) renderBook(true); else markCur();
   scrollCur(); savePos(); ui(); setPlaying(true);
   $('buffering').hidden = true;
+  $('buffering').textContent = gOn() ? 'نجهّز الصوت… ثواني بس.' : 'نجهّز الجملة… (تأكد من اتصال الإنترنت)';
   var slow = setTimeout(function(){ if (P && P.idx === my) $('buffering').hidden = false; }, 1200);
   try {
     var url = await sentenceUrl(my);
-    clearTimeout(slow); $('buffering').hidden = true;
+    clearTimeout(slow);
     if (!P || !P.playing || P.idx !== my || P.doc !== doc) return;
+    $('buffering').hidden = true;
     audio.dataset.i = String(my);
     audio.src = url; audio.playbackRate = P.speed;
     var startAt = P.startAt; P.startAt = 0;
@@ -1218,9 +1241,11 @@ async function playIdx(){
       waitTimer = setTimeout(function(){ if (P && P.playing && P.idx === my) { P.idx++; playIdx(); } }, gap);
     };
     await audio.play();
+    if (P) P.gTries = 0;
+    if ($('p-err').querySelector('.alt')) showErr('p-err', '');
   } catch (e) {
     clearTimeout(slow);
-    if (e && e.gv) { gProblem(e, my); return; }
+    if (e && e.gv) { if (P && P.idx === my && P.doc === doc && P.playing) gProblem(e, my); return; }
     showErr('p-err', 'تعذّر تجهيز الصوت. تأكد من اتصال الإنترنت، ونعيد المحاولة تلقائياً.');
     waitTimer = setTimeout(function(){ if (P && P.playing && P.idx === my) { showErr('p-err', ''); playIdx(); } }, 3000);
   }
@@ -1355,7 +1380,7 @@ $('export').addEventListener('click', async function(){
       try { localStorage.setItem(KEY, t); } catch (e) {}
       var hrs = (u.hours_until_yesterday || 0) + (u.today_minutes || 0) / 60;
       var used = hrs < 1 ? toAr(Math.round(hrs * 60)) + ' دقيقة' : toAr(hrs.toFixed(1)).replace('.', '٫') + ' ساعة';
-      $('owner-usage').textContent = 'السماع: استُخدم ' + used + (typeof u.voice_left === 'number' ? ' · صوت جوجل: باقي ' + toAr(u.voice_left) + ' من ' + toAr(u.voice_total) : '');
+      $('owner-usage').textContent = 'السماع: استُخدم ' + used;
       $('owner-usage').hidden = false;
     }).catch(function(){});
   }
