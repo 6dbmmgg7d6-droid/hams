@@ -147,6 +147,415 @@ def page_text(page):
     return norm_ar(page.get_text("text", sort=True)).strip()
 
 
+# ---------------------------------------------------------------- reading a PDF's own text (no assistant needed)
+_AR_LET = re.compile(r"[\u0621-\u064A\u0671-\u06D3]")
+_AR_ANY = re.compile(r"[\u0600-\u06FF]")
+_ICON = re.compile(r"[\uE000-\uF8FF\uFFFD\u25A0-\u25FF\u2022\u2023\u2043\u27A2\u27A4\u2713\u2714\u2756]")
+_LIST_START = re.compile(r"^(\d{1,3}\s*[-.)]|[-–*]|[أبجدهوزح]\s*[-)])\s*")
+_ENDS = (".", "؟", "?", "!", ":", "؛", "…")
+
+
+_AR_MARK = re.compile(r"[\u064B-\u065F\u0670\u06D6-\u06ED]")
+_LTR_CH = re.compile(r"[0-9A-Za-z\u00C0-\u024F\u0660-\u0669\u06F0-\u06F9]")
+_MIRROR = str.maketrans("()[]{}<>", ")(][}{><")
+
+
+def _rgb(sp):
+    c = tuple(sp.get("color") or (0,))
+    try:
+        if len(c) == 1:
+            g = int(c[0] * 255); return (g << 16) | (g << 8) | g
+        if len(c) == 3:
+            r, g, b = (int(v * 255) for v in c); return (r << 16) | (g << 8) | b
+        if len(c) == 4:
+            C, M, Y, K = c
+            return (int(255 * (1 - C) * (1 - K)) << 16) | (int(255 * (1 - M) * (1 - K)) << 8) | int(255 * (1 - Y) * (1 - K))
+    except Exception:
+        pass
+    return 0
+
+
+def _page_clusters(page):
+    """Every letter as it is drawn on the page, with its marks (ـً ـّ …) and the extra letters of a joined shape
+    (لا، لم …) kept with it, so nothing comes out swapped or lost. Returns them in drawing order."""
+    out, marks, rd = [], [], [None]
+
+    def unknown(bb):  # a joined shape with no letter code in the file: take its letters from the page's own text
+        if rd[0] is None:
+            rd[0] = [c for blk in page.get_text("rawdict")["blocks"] if blk.get("type") == 0
+                     for l in blk["lines"] for sp in l["spans"] for c in sp["chars"]]
+        yc = (bb[1] + bb[3]) / 2
+        got = [c["c"] for c in rd[0] if abs((c["bbox"][1] + c["bbox"][3]) / 2 - yc) < 3 and _AR_LET.match(c["c"] or "") and (
+            (abs(c["bbox"][0] - bb[0]) < 0.3 and abs(c["bbox"][2] - bb[2]) < 0.3)
+            or (c["bbox"][2] - c["bbox"][0] < 0.05 and bb[0] - 0.3 <= c["origin"][0] <= bb[2] + 0.3)
+            or (c["bbox"][0] >= bb[0] - 0.3 and c["bbox"][2] <= bb[2] + 0.3 and c["bbox"][2] - c["bbox"][0] > 0.05))]
+        if "ل" in got and len(got) == 2 and any(x in "اأإآ" for x in got):
+            return "ل" + next(x for x in got if x in "اأإآ")
+        return "".join(got)
+
+    for sp in page.get_texttrace():
+        style = (round(sp.get("size", 0), 1),
+                 bool(re.search(r"bold|black|heavy|semibold|demi", sp.get("font", ""), re.I)) or bool(sp.get("flags", 0) & 16),
+                 _rgb(sp))
+        for u, gid, org, bb in sp["chars"]:
+            ch = chr(u) if u > 0 else ""
+            if gid == -1 and out:
+                out[-1]["t"] += ch
+                continue
+            if _AR_MARK.match(ch):
+                marks.append((ch, org[0]))
+                continue
+            x0, y0, x1, y1 = bb
+            if ch == "\ufffd":
+                ch = unknown(bb)
+            if _ICON.search(ch or "x") or not ch:
+                ch = " "
+            cl = {"t": ch, "x0": x0, "x1": x1, "y0": y0, "y1": y1, "st": style, "sz": sp.get("size", 10)}
+            if marks:  # in a right-to-left run a mark is drawn just before its letter
+                mine = "".join(m for m, x in marks if x0 - 1.5 <= x <= x1 + 1.5)
+                rest = "".join(m for m, x in marks if not (x0 - 1.5 <= x <= x1 + 1.5))
+                if rest and out:
+                    out[-1]["t"] += rest
+                cl["t"] += mine
+                marks = []
+            if out and out[-1]["t"] == cl["t"] and abs(out[-1]["x0"] - x0) < 1 and abs(out[-1]["y0"] - y0) < 1:
+                continue  # the same letter drawn twice (fake bold)
+            out.append(cl)
+    if marks and out:
+        out[-1]["t"] += "".join(m for m, _ in marks)
+    return out
+
+
+def _logical(tokens, rtl):
+    """Visual order → reading order for one cell: numbers and English words inside an Arabic line are put back
+    left to right, and mirrored brackets are turned the right way."""
+    if not rtl:
+        out, i = [], 0
+        while i < len(tokens):
+            if _AR_ANY.search(tokens[i]):
+                j = i
+                while j + 1 < len(tokens) and not _LTR_CH.search(tokens[j + 1]) and (
+                        _AR_ANY.search(tokens[j + 1]) or any(_AR_ANY.search(x) for x in tokens[j + 2:j + 4])):
+                    j += 1
+                while j > i and not _AR_ANY.search(tokens[j]):
+                    j -= 1
+                out.extend(reversed(tokens[i:j + 1])); i = j + 1
+            else:
+                out.append(tokens[i]); i += 1
+        return "".join(out)
+    strong = [bool(_LTR_CH.search(t)) and not _AR_ANY.search(t) for t in tokens]
+    out, i = [], 0
+    while i < len(tokens):
+        if strong[i] or (tokens[i] in "%٪$€" and ((i + 1 < len(tokens) and strong[i + 1]) or (i and strong[i - 1]))):
+            j = i
+            def bridge(j):  # a « / » « , » « : » between two parts of the same number or English phrase
+                if tokens[j + 1] not in " ,.:/-٫٬&":
+                    return False
+                for m in range(j + 2, min(j + 5, len(tokens))):
+                    if _AR_ANY.search(tokens[m]):
+                        return False
+                    if strong[m]:
+                        return True
+                return False
+            while j + 1 < len(tokens) and not _AR_ANY.search(tokens[j + 1]) and (
+                    strong[j + 1] or tokens[j + 1] in "%٪$€" or bridge(j)):
+                j += 1
+            while j > i and not strong[j] and tokens[j] not in "%٪$€":
+                j -= 1
+            out.extend(reversed(tokens[i:j + 1])); i = j + 1
+        else:
+            out.append(tokens[i]); i += 1
+    t = "".join(out)
+    first = re.search(r"[()\[\]{}]", t)
+    if first and first.group() in ")]}":
+        t = t.translate(_MIRROR)
+    return t
+
+
+def _fix_text(t):
+    t = re.sub(r"\s+([\u064B-\u065F\u0670])", r"\1", t)          # تغ ّير → تغيّر
+    t = re.sub(r"\s+([.،:؛,؟!])", r"\1", t)                      # كذا . → كذا.
+    t = re.sub(r"([(\[])\s+", r"\1", t); t = re.sub(r"\s+([)\]])", r"\1", t)
+    t = re.sub(r"ح\s?ـ?\s?/\s?", "حساب ", t)                     # حـ/المشتريات → حساب المشتريات
+    t = re.sub(r"ر\s?\.\s?س\b\.?", "ريال", t)
+    t = re.sub(r"[%٪](\d+(?:[,.]\d+)*)", r"\1%", t)                # %10 → 10%
+    t = re.sub(r"\s*[←⬅→➜➔⟵⟶]\s*", "، ثم ", t)
+    t = t.replace("ـ", "")
+    t = re.sub(r"[\U0001F000-\U0001FAFF\u2600-\u27BF\u2B00-\u2BFF\uFE0F]", "", t)   # ⭐ 💡 … are not read aloud
+    return re.sub(r"\s{2,}", " ", t).strip()
+
+
+def _rows(page, page_rtl=True):
+    """The page's lines from top to bottom; each line read right to left (left to right on an English line),
+    and split into cells where there is a wide gap (a table)."""
+    rows = []
+    for w in sorted(_page_clusters(page), key=lambda w: (w["y0"] + w["y1"]) / 2):
+        if not w["t"].strip() and rows:
+            pass
+        yc, h = (w["y0"] + w["y1"]) / 2, w["y1"] - w["y0"]
+        for r in reversed(rows[-6:]):
+            if abs(r["y"] - yc) < 0.45 * max(h, r["h"]):
+                r["w"].append(w); r["y0"] = min(r["y0"], w["y0"]); r["y1"] = max(r["y1"], w["y1"])
+                break
+        else:
+            rows.append({"y": yc, "h": h, "w": [w], "y0": w["y0"], "y1": w["y1"]})
+    rows.sort(key=lambda r: r["y"])
+    for r in rows:
+        ws = [w for w in r["w"]]
+        ar = sum(len(_AR_ANY.findall(w["t"])) for w in ws)
+        r["rtl"] = ar > 0 and (page_rtl or ar >= sum(len(re.findall(r"[A-Za-z]", w["t"])) for w in ws))
+        ws.sort(key=lambda w: -(w["x0"] + w["x1"]) if r["rtl"] else (w["x0"] + w["x1"]))
+        cells, cur, prev = [], [], None
+        for w in ws:
+            if prev is not None:
+                gap = (prev["x0"] - w["x1"]) if r["rtl"] else (w["x0"] - prev["x1"])
+                if gap > 2.2 * max(r["h"], 6):
+                    cells.append(cur); cur = []
+                elif gap > 0.18 * max(w["sz"], 4) and cur and cur[-1]["t"] != " " and w["t"] != " ":
+                    cur.append({"t": " ", "x0": w["x1"], "x1": w["x1"], "st": {}})
+            if w["t"] == " " and (not cur or cur[-1]["t"] == " "):
+                prev = w; continue
+            cur.append(w); prev = w
+        cells.append(cur)
+        r["cells"] = []
+        for c in cells:
+            real = [w for w in c if w["t"].strip()]
+            if not real:
+                continue
+            r["cells"].append({"x": (min(w["x0"] for w in real) + max(w["x1"] for w in real)) / 2,
+                               "x0": min(w["x0"] for w in real), "x1": max(w["x1"] for w in real),
+                               "t": _fix_text(_logical([w["t"] for w in c], r["rtl"]))})
+        st = {}
+        for w in ws:
+            if w["t"].strip() and isinstance(w["st"], tuple):
+                st[w["st"]] = st.get(w["st"], 0) + len(w["t"])
+        r["st"] = st
+    return [r for r in rows if r["cells"]]
+
+
+def _style_of(st):
+    if not st:
+        return (0, False, 0), 0
+    k = max(st, key=st.get)
+    return k, st[k] / max(1, sum(st.values()))
+
+
+def _far_color(a, b):
+    return max(abs(((a >> s) & 255) - ((b >> s) & 255)) for s in (16, 8, 0)) > 60
+
+
+def _table_lines(run, body, rtl=True):
+    """Table rows → sentences a listener understands. A data table (numbers) is read row by row:
+    «البند: العمود القيمة، العمود القيمة.»; a number in brackets is a negative amount, an empty cell is skipped.
+    Side-by-side lists and text columns are read column by column, the right one first."""
+    head = max(run, key=lambda r: len(r["cells"]))
+    edge = (lambda c: c["x1"]) if rtl else (lambda c: c["x0"])
+    cols = [edge(c) for c in head["cells"]]
+    grid = []
+    for r in run:
+        slot = [""] * len(cols)
+        for c in r["cells"]:
+            k = min(range(len(cols)), key=lambda k: abs(cols[k] - edge(c)))
+            slot[k] = (slot[k] + " " + c["t"]).strip()
+        grid.append({"c": slot, "r": r})
+    emph0 = lambda st: st[0] >= body[0] * 1.15 or (st[1] and not body[1]) or _far_color(st[2], body[2])
+    while len(grid) > 1 and grid[1]["r"]["st"] and _style_of(grid[1]["r"]["st"])[0] == _style_of(grid[0]["r"]["st"])[0] \
+            and emph0(_style_of(grid[0]["r"]["st"])[0]) and sum(1 for c in grid[1]["c"] if c) < sum(1 for c in grid[0]["c"] if c):
+        grid[0] = {"c": [(a + " " + b).strip() for a, b in zip(grid[0]["c"], grid[1]["c"])], "r": grid[0]["r"]}  # a title on two lines
+        del grid[1]
+    mark = lambda c: re.sub(r"^\s*(\d{1,3}\s*[-.)]|[-–*])\s*", "", c)
+    first_style = _style_of(grid[0]["r"]["st"])[0]
+    next_style = _style_of(grid[1]["r"]["st"])[0] if len(grid) > 1 else first_style
+    values = [mark(c) for g in grid[1:] for c in g["c"][1:] if c]
+    numeric = bool(values) and sum(1 for v in values if re.search(r"\d", v)) >= max(1, 0.3 * len(values))
+    head_row = len(grid) > 1 and sum(1 for c in grid[0]["c"] if c) >= 2 and not any(re.search(r"\d", c) for c in grid[0]["c"]) and (
+        numeric or first_style != next_style)
+    header = grid[0]["c"] if head_row else None
+    rows = grid[1:] if header else grid
+    merged = []  # a wrapped cell line (empty first cell, no numbers) belongs to the row it is closest to
+    for k, g in enumerate(rows):
+        if merged and not g["c"][0] and not any(re.search(r"\d", c) for c in g["c"]):
+            nxt = rows[k + 1] if k + 1 < len(rows) else None
+            gap_prev = g["r"]["y0"] - merged[-1]["r"]["y1"]
+            gap_next = (nxt["r"]["y0"] - g["r"]["y1"]) if nxt and nxt["c"][0] else 1e9
+            if gap_prev <= gap_next:
+                merged[-1]["c"] = [(a + " " + b).strip() for a, b in zip(merged[-1]["c"], g["c"])]
+                merged[-1]["r"] = dict(merged[-1]["r"], y1=g["r"]["y1"])
+                continue
+            if nxt is not None:
+                nxt["c"] = [(b + " " + a).strip() for a, b in zip(nxt["c"], g["c"])]
+                continue
+        merged.append({"c": list(g["c"]), "r": g["r"]})
+    rows = [g["c"] for g in merged]
+    if not rows:
+        return [c for c in (header or []) if c]
+    filled = [c for row in rows for c in row if c]
+    listy = bool(filled) and sum(1 for c in filled if _LIST_START.match(c)) >= 0.8 * len(filled)
+    col0 = [row[0] for row in rows if row[0]]
+    rest = [c for row in rows for c in row[1:] if c]
+    avg = lambda xs: sum(map(len, xs)) / max(1, len(xs))
+    labelled = bool(col0) and bool(rest) and avg(col0) <= 30 and avg(rest) > 1.3 * avg(col0)
+    head_is_title = header is not None and (first_style != body)
+    end = lambda t: t if t.endswith(_ENDS) else t + "."
+    out = []
+    uneven = any(not c for row in rows for c in row)  # one column longer than the other: two separate lists
+    if not numeric and (listy or not labelled or uneven):
+        for k in range(len(cols)):
+            if header and header[k]:
+                out.append(("# " + header[k].rstrip(".:،")) if head_is_title else end(header[k]))
+            out.extend(end(row[k]) for row in rows if k < len(row) and row[k])
+        return out
+    if header and header[0] and not numeric:
+        out.append(end(header[0]))
+    if len(rows[0]) > 2 and all(re.fullmatch(r"\d{1,3}[.)-]?", row[0] or "1") for row in rows):  # a numbering column
+        rows = [row[1:] for row in rows]; header = header[1:] if header else None
+    for row in rows:
+        vals = [re.sub(r"^\(([\d,.]+)\)$", r"سالب \1", v) for v in row]
+        label, parts = vals[0], []
+        for k in range(1, len(vals)):
+            if vals[k] and vals[k] not in ("—", "-"):
+                name = header[k] if header and k < len(header) and header[k] else ""
+                parts.append(f"{name} {vals[k]}".strip())
+        if label and parts:
+            out.append(end(f"{label.rstrip(':')}: {'، '.join(p.rstrip('.') for p in parts)}"))
+        elif label or parts:
+            out.append(end("، ".join(([label] if label else []) + parts)))
+    return out
+
+
+def layer_pages(doc, n):
+    """Reads each page from the PDF's own text: exact words and numbers, top to bottom, right to left, in under a
+    second, with no assistant. Headings come only from how the page itself looks (a bigger font, bold or another
+    colour than the body text). Returns {page: text} for the pages read, and the pages that need reading from
+    their picture instead (scanned pages, broken text, or pages that are mostly pictures)."""
+    pages, need, styles = {}, [], {}
+    img_pages, soft_rows = {}, {}
+    for i in range(n):
+        try:
+            for info in doc[i].get_image_info(xrefs=True):
+                img_pages.setdefault(info.get("xref") or id(info), set()).add(i)
+        except Exception:
+            pass
+    shared = {x for x, ps in img_pages.items() if n >= 3 and len(ps) >= max(2, 0.5 * n)}  # logos, page backgrounds
+    all_rows = {}
+    for i in range(n):
+        pg = doc[i]
+        try:
+            probe = pg.get_text("text")
+            page_rtl = len(_AR_ANY.findall(probe)) >= len(re.findall(r"[A-Za-z]", probe))
+            rows = _rows(pg, page_rtl)
+            for r in rows:
+                r["page_rtl"] = page_rtl
+        except Exception:
+            need.append(i + 1); continue
+        text = " ".join(c["t"] for r in rows for c in r["cells"])
+        letters = len(_AR_LET.findall(text)) + len(re.findall(r"[A-Za-z]", text))
+        ar_words = re.findall(r"[\u0621-\u064A]+", text)
+        broken = (len(re.findall(r"[À-ÿ]", text)) > 0.1 * max(1, letters)
+                  or (len(ar_words) > 20 and sum(1 for w in ar_words if len(w) == 1) > 0.25 * len(ar_words)))
+        area = abs(pg.rect)
+        pic = 0.0
+        try:
+            for info in pg.get_image_info(xrefs=True):
+                if (info.get("xref") or 0) in shared:
+                    continue
+                pic += abs(fitz_rect(info["bbox"]) & pg.rect)
+        except Exception:
+            pass
+        if broken or letters < 25 or pic > 0.3 * area:
+            if letters >= 25 or pic > 0.05 * area:   # a truly blank page is just skipped
+                need.append(i + 1)
+            if not broken and letters >= 25:
+                soft_rows[i + 1] = rows
+            continue
+        all_rows[i + 1] = rows
+        for r in rows:
+            for k, v in r["st"].items():
+                styles[k] = styles.get(k, 0) + v
+    if not all_rows and not soft_rows:
+        return pages, need, {}
+    for rows in soft_rows.values():
+        for r in rows:
+            for k, v in r["st"].items():
+                styles[k] = styles.get(k, 0) + v
+    body = max(styles, key=styles.get)
+    seen = {}
+    for rows in all_rows.values():
+        for t in {re.sub(r"\d+", "#", " ".join(c["t"] for c in r["cells"])) for r in rows}:
+            seen[t] = seen.get(t, 0) + 1
+    repeated = {t for t, k in seen.items() if len(all_rows) >= 3 and k >= max(3, 0.4 * len(all_rows)) and len(t) < 70}
+    soft = {}
+    for pno, rows in list(all_rows.items()) + list(soft_rows.items()):
+        lines, para, prev, i = [], None, None, 0
+        def flush():
+            nonlocal para
+            if para:
+                lines.append(para)
+            para = None
+        while i < len(rows):
+            r = rows[i]
+            flat = " ".join(c["t"] for c in r["cells"]).strip()
+            if (not flat or re.fullmatch(r"[\-–—\s]*(صفحة\s*)?[\d٠-٩]{1,4}(\s*(/|من)\s*[\d٠-٩]{1,4})?[\-–—\s]*", flat)
+                    or re.sub(r"\d+", "#", flat) in repeated):
+                i += 1; continue
+            if len(r["cells"]) >= 2:
+                rtl = r.get("page_rtl", True)
+                edge_of = lambda q: [c["x1"] if rtl else c["x0"] for c in q["cells"]]
+                emph = lambda q: (lambda st: st[0] >= body[0] * 1.15 or (st[1] and not body[1]) or _far_color(st[2], body[2]))(_style_of(q["st"])[0])
+                edges = list(edge_of(r))
+                spans = [(c["x0"], c["x1"]) for c in r["cells"]]
+                j = i + 1
+                while j < len(rows):
+                    q = rows[j]
+                    gap, hmax = q["y0"] - rows[j - 1]["y1"], max(q["h"], rows[j - 1]["h"])
+                    if len(q["cells"]) >= 2:
+                        limit = 1.6 * hmax
+                        if j == i + 1 and len(edge_of(r)) == len(edge_of(q)) and all(
+                                abs(x - y) < 20 for x, y in zip(edge_of(r), edge_of(q))):
+                            limit *= 2  # the titles row of two side-by-side lists sits a little higher
+                        if gap >= limit:
+                            break
+                        edges.extend(edge_of(q)); spans.extend((c["x0"], c["x1"]) for c in q["cells"]); j += 1
+                        continue
+                    # a single line that lines up under one of the columns (a list longer than the one next to it)
+                    e = edge_of(q)[0]
+                    wrapped_title = j == i + 1 and emph(q) and emph(r) and _style_of(q["st"])[0] == _style_of(r["st"])[0]
+                    c0 = q["cells"][0]
+                    inside = any(a - 15 <= c0["x0"] and c0["x1"] <= b + 15 for a, b in spans)  # stays inside one column
+                    if gap < 1.6 * hmax and (not emph(q) or wrapped_title) and len(r["cells"]) >= 2 and inside and min(abs(e - x) for x in edges) < 20:
+                        j += 1
+                        continue
+                    break
+                flush()
+                lines.extend(_table_lines(rows[i:j], body, rtl))
+                prev, i = None, j
+                continue
+            (size, bold, color), share = _style_of(r["st"])
+            heading = (share >= 0.7 and len(flat) <= 90 and not flat.endswith(("،", ","))
+                       and (size >= body[0] * 1.15 or (bold and not body[1]) or _far_color(color, body[2])))
+            if heading:
+                flush(); lines.append("# " + flat.rstrip(".:،")); prev = None; i += 1
+                continue
+            join = (para is not None and prev is not None and not para.endswith(_ENDS)
+                    and not _LIST_START.match(flat) and r["y0"] - prev["y1"] < 0.9 * max(prev["h"], r["h"])
+                    and abs(size - _style_of(prev["st"])[0][0]) <= 0.15 * max(size, 1))
+            if join:
+                para += " " + flat
+            else:
+                flush(); para = flat
+            prev = r; i += 1
+        flush()
+        txt = "\n".join(l for l in lines if l.strip())
+        if txt.strip():
+            (soft if pno in soft_rows else pages)[pno] = txt
+    return pages, need, soft
+
+
+def fitz_rect(b):
+    import fitz
+    return fitz.Rect(b)
+
+
 def has_ocr():
     try:
         import Vision  # noqa: F401  (only on the Mac)
@@ -445,21 +854,29 @@ def prepare_worker(job, src: Path, name: str, use_claude: bool):
                 raise RuntimeError("bad_pdf")
             total = doc.page_count
             n = min(total, MAX_PAGES)
+            job["stage"] = "نقرأ نص الملف…"
+            try:
+                layer, need, soft = layer_pages(doc, n)
+            except Exception as e:
+                print("[layer]", repr(e)[:300], flush=True)
+                layer, need, soft = {}, list(range(1, n + 1)), {}
             pages = []
-            for i in range(n):
-                job["stage"] = f"نجهّز الصفحة {i + 1} من {n}"
-                job["progress"] = 0.02 + 0.13 * i / max(1, n)
-                pg = doc[i]
+            for k, pno in enumerate(need):  # only these pages are turned into pictures for the assistant
+                job["stage"] = f"نجهّز الصفحة {pno} من {n}"
+                job["progress"] = 0.02 + 0.13 * k / max(1, len(need))
+                pg = doc[pno - 1]
                 pix = pg.get_pixmap(dpi=200)
-                img = work / f"page-{i + 1}.jpg"
+                img = work / f"page-{pno}.jpg"
                 pix.save(str(img), jpg_quality=88)  # much smaller than PNG: uploads faster, same clarity for reading
-                pages.append({"n": i + 1, "img": img.name, "raw": page_text(pg)})
+                pages.append({"n": pno, "img": img.name, "raw": soft.get(pno) or page_text(pg)})
         else:
+            layer, soft = {}, {}
             total = n = 1
             pages = [{"n": 1, "img": src.name, "raw": ""}]
 
-        result, note, engine = [], "", "local"
-        if use_claude:
+        done_layer = [{"n": k, "text": v} for k, v in sorted(layer.items())]
+        result, note, engine = [], "", ("layer" if done_layer else "local")
+        if use_claude and pages:
             try:
                 # every page goes to Claude at the same time (one request per page), so two pages
                 # take about as long as one instead of twice as long
@@ -508,15 +925,24 @@ def prepare_worker(job, src: Path, name: str, use_claude: bool):
 
                 if GEMINI_KEY:
                     batches = [pages[b:b + GEMINI_BATCH] for b in range(0, len(pages), GEMINI_BATCH)]
-                    job["stage"] = f"المساعد الذكي يقرأ الصفحات ({n})"
+                    job["stage"] = f"المساعد الذكي يقرأ الصفحات المصوّرة ({len(pages)})"
+                    left = []
                     with ThreadPoolExecutor(max_workers=min(3, len(batches))) as ex:  # up to 3 requests at once
-                        futs = [ex.submit(page_block, b) for b in batches]
-                        for k, f in enumerate(futs):
-                            result.extend(f.result())
+                        futs = [(b, ex.submit(page_block, b)) for b in batches]
+                        for k, (b, f) in enumerate(futs):
+                            try:
+                                got = f.result()
+                            except ClaudeUnavailable as e:  # keep the pages that did come back
+                                got = []
+                                LAST_AI_ERROR[0] = re.sub(r"(key=|AIza|AQ\.)[\w.-]+", "***", repr(e))[:300]
+                            result.extend(got)
+                            have = {g["n"] for g in got}
+                            left.extend(p for p in b if p["n"] not in have)
                             job["progress"] = 0.15 + 0.8 * (k + 1) / len(batches)
-                            job["stage"] = f"جهزت {min((k + 1) * GEMINI_BATCH, n)} من {n} صفحات"
-                    if not result:
-                        raise ClaudeUnavailable("empty")
+                            job["stage"] = f"جهزت {min((k + 1) * GEMINI_BATCH, len(pages))} من {len(pages)} صفحات"
+                    pages = left
+                    if pages:
+                        raise ClaudeUnavailable("some_pages")
                     pages_to_do = []
                 else:
                     pages_to_do = pages
@@ -532,44 +958,54 @@ def prepare_worker(job, src: Path, name: str, use_claude: bool):
                         job["stage"] = f"جهزت {done[0]} من {n} صفحات"
                 engine = "claude"
             except ClaudeUnavailable as e:
-                result = []
                 print("[assistant]", repr(e)[:300], flush=True)
-                LAST_AI_ERROR[0] = re.sub(r"(key=|AIza|AQ\.)[\w.-]+", "***", repr(e))[:300]
-                if GEMINI_KEY and not has_ocr():
-                    if not (GROQ_KEY and tess_ok()) or len(pages) > 4:
-                        # the free server reads about a page a minute: plan B only for small files
-                        # no reliable way to read the page images here, and a PDF's own text layer often comes out
-                        # reversed with missing letters: say so clearly instead of reading nonsense
+                if str(e) != "some_pages":
+                    LAST_AI_ERROR[0] = re.sub(r"(key=|AIza|AQ\.)[\w.-]+", "***", repr(e))[:300]
+                if not GEMINI_KEY:
+                    result = []
+                # a page with pictures that also has its own text keeps that text (only the pictures are missed)
+                for p in list(pages):
+                    if p["n"] in soft:
+                        result.append({"n": p["n"], "text": soft[p["n"]]})
+                        pages.remove(p)
+                        note = "بعض الصفحات فيها صور، والمساعد كان زحمة، فقرأنا كلامها المكتوب بس بدون اللي داخل الصور."
+                if pages and GEMINI_KEY and not has_ocr():
+                    if GROQ_KEY and tess_ok() and len(pages) <= 4:
+                        # the free server reads about a page a minute: plan B only for a few scanned pages
+                        for p in pages:
+                            p["path"] = work / p["img"]
+                        got, arranged = ocr_then_groq(job, pages, n)
+                        result.extend(got)
+                        note = ("المساعد الأساسي كان زحمة، فقرأنا الصفحات المصوّرة بطريقة بديلة. الكلام المطبوع يكون جيد، "
+                                "بس الجداول وخط اليد ممكن تكون أقل دقة. تقدر تعيد التجهيز بعد شوي للحصول على أفضل قراءة.")
+                        if not arranged:
+                            note = "المساعد الذكي كان زحمة، فقرأنا الصفحات المصوّرة بدون ترتيب. أعد التجهيز بعد شوي للحصول على أفضل قراءة."
+                        engine = "ocr"
+                        pages = []
+                    elif result or done_layer:
+                        note = (f"الصفحات المصوّرة ({'، '.join(str(p['n']) for p in pages)}) ما قدرنا نقرأها الحين "
+                                "لأن المساعد زحمة. أعد التجهيز بعد شوي عشان تنقرأ.")
+                        pages = []
+                    else:
+                        # no reliable way to read the page pictures here: say so clearly instead of reading nonsense
                         raise RuntimeError("ai_busy")
-                    for p in pages:
-                        p["path"] = work / p["img"]
-                    result, arranged = ocr_then_groq(job, pages, n)
-                    note = ("المساعد الأساسي كان زحمة، فقرأنا الملف بطريقة بديلة. الكلام المطبوع يكون جيد، "
-                            "بس الجداول وخط اليد ممكن تكون أقل دقة. تقدر تعيد التجهيز بعد شوي للحصول على أفضل قراءة.")
-                    if not arranged:
-                        note = "المساعد الذكي كان زحمة، فقرأنا الصفحات بدون ترتيب. أعد التجهيز بعد شوي للحصول على أفضل قراءة."
-                    engine = "ocr"
-                    pages_to_do = []
-                    if not result:
-                        raise RuntimeError("empty")
-                else:
+                elif pages:
                     note = "تعذّر التجهيز الذكي هذه المرة، فقُرئت الصفحات كما هي." if GEMINI_KEY else ("Claude غير مربوط في هذا الجهاز، فقُرئت الصفحات كما هي بدون تجهيز محاسبي للجداول والقيود. "
                             "شغّل ملف «ربط Claude» مرة واحدة ثم أعد التحويل للحصول على أفضل قراءة.") if str(e) in ("login", "not_found") else \
                            "تعذّر التجهيز عن طريق Claude هذه المرة، فقُرئت الصفحات كما هي."
-        if not result:
-            # Local reading: the PDF text layer often comes out reversed or with broken Arabic letters,
-            # so each page is read from its image with the Mac's own text recognition instead.
+        if pages and not (use_claude and engine == "claude"):
+            # Local reading of the remaining page pictures (the Mac's own text recognition)
             for k, p in enumerate(pages):
                 if job["cancel"]:
                     raise RuntimeError("cancelled")
                 job["stage"] = f"نقرأ الصفحة {p['n']} من {n}"
                 job["progress"] = 0.15 + 0.8 * k / len(pages)
-                txt = ocr_image(work / p["img"]) or p["raw"]
-                txt = local_clean(norm_ar(txt))
+                txt = soft.get(p["n"]) or local_clean(norm_ar(ocr_image(work / p["img"]) or ""))
                 if txt.strip():
                     result.append({"n": p["n"], "text": txt})
-            if not result:
-                raise RuntimeError("empty")
+        result = sorted(done_layer + [r for r in result if r["n"] not in layer], key=lambda r: r["n"])
+        if not result:
+            raise RuntimeError("empty")
         if total > MAX_PAGES:
             note = (note + " " if note else "") + f"قُرئت أول {MAX_PAGES} صفحة من {total}."
         transcript = "\n\n".join(f"=== الصفحة {p['n']} ===\n{p['text']}" for p in result)
@@ -1948,13 +2384,14 @@ def export_worker(job, name, items):
                                 "-t", f"{pause:.2f}", "-c:a", "libmp3lame", "-b:a", "48k", str(sil)], check=True)
                 lst.append(f"file '{sil}'")
         (work / "list.txt").write_text("\n".join(lst), "utf-8")
-        safe = re.sub(r"[^\w\u0600-\u06FF-]+", "-", Path(name).stem).strip("-")[:60] or "قراءة"
-        mp3 = EXPORTS / f"{safe}.mp3"
+        base = re.sub(r"\.(pdf|png|jpe?g|webp|heic|gif|txt|docx?|mp3|m4a|wav|ogg|aac)$", "", str(name).strip(), flags=re.I)
+        safe = re.sub(r"[^\w\u0600-\u06FF]+", "-", base).strip("-")[:60] or "قراءة"
+        mp3 = EXPORTS / f"{safe}-{uuid.uuid4().hex[:10]}.mp3"  # its own name: two people's tapes never mix
         job["stage"] = "نجمع الملف الصوتي…"
         subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-f", "concat", "-safe", "0", "-i", str(work / "list.txt"),
                         "-ar", "24000", "-ac", "1", "-c:a", "libmp3lame", "-q:a", "3", str(mp3)], check=True)
         shutil.rmtree(work, ignore_errors=True)
-        job["result"] = {"file": mp3.name}
+        job["result"] = {"file": mp3.name, "download": f"{safe}.mp3"}
         job["progress"] = 1.0
         job["status"] = "done"
     except Exception as e:
@@ -1975,7 +2412,8 @@ def get_export(fname: str):
     p = (EXPORTS / fname).resolve()
     if p.parent != EXPORTS.resolve() or not p.exists():
         raise HTTPException(404)
-    return FileResponse(p, media_type="audio/mpeg", filename=fname)
+    nice = re.sub(r"-[0-9a-f]{10}(?=\.mp3$)", "", fname)
+    return FileResponse(p, media_type="audio/mpeg", filename=nice)
 
 
 

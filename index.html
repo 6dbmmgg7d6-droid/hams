@@ -502,7 +502,7 @@ $('tab-voice').addEventListener('click', function(){ setMode('voice'); });
 $('go').addEventListener('click', function(){
   if (S.mode === 'text') {
     var t = $('paste').value.trim(); if (!t) return;
-    var first = t.split(/\n/)[0].trim().slice(0, 40);
+    var first = t.split(/\n/)[0].replace(/^#+\s*/, '').trim().slice(0, 40).replace(/[\s.،,:؛!؟?…\-–—]+$/, '');
     var it = saveToLib(first || 'نص ملصوق', t, ''); $('paste').value = ''; renderPicked();
     openPlayer(it); return;
   }
@@ -879,7 +879,7 @@ function buildSents(text){
     });
     /* every sentence stays on its own (never glued to the next one), so each gets its own breath */
     var merged = lineSents;
-    var isHeading = marked ? hashHead : (merged.length === 1 && merged[0].length < 50 && !/[،,]/.test(merged[0]));
+    var isHeading = hashHead;  /* same look for everything of the same importance: no guessed headings */
     merged.forEach(function(s, i){
       if (out.length) {
         var prev = out[out.length - 1];
@@ -1205,7 +1205,7 @@ $('export').addEventListener('click', async function(){
       var j = await (await api('/api/jobs/' + r.job)).json();
       $('exp-note').textContent = j.status === 'running' ? 'نجهّز الشريط… ' + toAr(Math.round(j.progress * 100)) + '٪' : '';
       if (j.status === 'done') {
-        var a = document.createElement('a'); a.href = '/api/exports/' + encodeURIComponent(j.result.file); a.download = j.result.file;
+        var a = document.createElement('a'); a.href = '/api/exports/' + encodeURIComponent(j.result.file); a.download = j.result.download || j.result.file;
         document.body.appendChild(a); a.click(); a.remove();
         $('exp-note').textContent = 'تم حفظ الشريط.'; break;
       }
