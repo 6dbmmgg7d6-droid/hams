@@ -8,6 +8,7 @@ import asyncio
 import hashlib
 import json
 import os
+import random
 import re
 import shutil
 import glob
@@ -2080,7 +2081,423 @@ def owner_usage(t: str = ""):
         hrs = round(sum(float(x.get("duration_hrs") or 0) for x in (r.json().get("summary") or [])), 2)
     except Exception:
         pass
-    return {"hours_until_yesterday": hrs, "today_minutes": round(SM_SECONDS[0] / 60, 1), "credits_start": 100}
+    return {"hours_until_yesterday": hrs, "today_minutes": round(SM_SECONDS[0] / 60, 1), "credits_start": 100,
+            "voice_left": gv_left(), "voice_total": GV_DAILY * len(GV_MODELS),
+            "voice_used": dict(GV["used"]), "voice_out": sorted(GV["out"])}
+
+
+# ---------------------------------------------------------------- Google's Saudi voice (free, a daily allowance)
+GV_MODELS = ["gemini-3.8-flash-tts", "gemini-3.1-flash-tts-preview", "gemini-2.5-flash-preview-tts",
+             "gemini-3.8-flash-lite-tts", "gemini-2.5-pro-preview-tts"]  # each model has its own daily allowance
+GV_VOICE = "Fenrir"
+GV_DAILY = 10
+GV = {"day": "", "used": {}, "out": set(), "busy": {}}
+GV_LOCK = threading.Lock()
+GV_SEM = threading.Semaphore(3)
+GV_DIR = DATA / "gvoice"
+GV_PUBLIC = os.environ.get("GV_PUBLIC", "0") == "1"
+GV_NOTES = ("# AUDIO PROFILE: a Saudi man reading study notes aloud to a student, calm, warm and clear.\n"
+            "### DIRECTOR'S NOTES\n"
+            "Accent: native Saudi Arabic, the white (Najdi) Saudi accent, natural and easy; heavy lam in «الله» and «اللهم».\n"
+            "Style: steady narrator. Read the transcript exactly as written, every word, nothing added, nothing skipped.\n"
+            "Pace: natural, with a short pause at the end of every line.\n"
+            "#### TRANSCRIPT\n")
+
+
+class VoiceLimit(Exception):
+    pass
+
+
+def _gv_pacific_offset():
+    """California's clock: 7 hours behind in summer (second Sunday of March to first Sunday of November), else 8."""
+    import datetime
+    now = datetime.datetime.utcnow()
+    y = now.year
+    mar = datetime.datetime(y, 3, 8) + datetime.timedelta(days=(6 - datetime.datetime(y, 3, 8).weekday()) % 7, hours=10)
+    nov = datetime.datetime(y, 11, 1) + datetime.timedelta(days=(6 - datetime.datetime(y, 11, 1).weekday()) % 7, hours=9)
+    return 7 if mar <= now < nov else 8
+
+
+def _gv_day():
+    import datetime
+    return (datetime.datetime.utcnow() - datetime.timedelta(hours=_gv_pacific_offset())).strftime("%Y-%m-%d")
+
+
+def _gv_reset_text():
+    # Google's day starts at midnight in California: 11 in the morning in Saudi Arabia in winter, 10 in summer
+    return "الساعة ١١ الصبح" if _gv_pacific_offset() == 8 else "الساعة ١٠ الصبح"
+
+
+def _gv_fresh():
+    if GV["day"] != _gv_day():
+        GV.update(day=_gv_day(), used={}, out=set(), busy={})
+
+
+def gv_left():
+    with GV_LOCK:
+        _gv_fresh()
+        return sum(0 if m in GV["out"] else max(0, GV_DAILY - GV["used"].get(m, 0)) for m in GV_MODELS)
+
+
+def _gv_text(sents, mode="notes"):
+    lines = []
+    for x in sents:
+        x = re.sub(r"\s+", " ", x).strip()
+        if x and not x.endswith((".", "؟", "?", "!", ":", "؛", "…", "،")):
+            x += "."
+        lines.append(x)
+    body = "\n".join(lines)
+    return (GV_NOTES + body) if mode == "notes" else body
+
+
+def _gv_call(text, mode="notes", only=None):
+    """One request to Google's voice: tries the models in turn (a model out of today's allowance is skipped,
+    a busy one is tried again a little later). Returns (pcm bytes, rate, model)."""
+    import base64
+    import requests
+    body = {"contents": [{"parts": [{"text": text}]}],
+            "generationConfig": {"responseModalities": ["AUDIO"],
+                                 "speechConfig": {"voiceConfig": {"prebuiltVoiceConfig": {"voiceName": GV_VOICE}}}}}
+    if mode == "sys":
+        body["systemInstruction"] = {"parts": [{"text": GV_NOTES.replace("#### TRANSCRIPT\n", "")}]}
+    busy_seen = False
+    for round_ in range(3):
+        for m in (only or GV_MODELS):
+            with GV_LOCK:
+                _gv_fresh()
+                if m in GV["out"] or GV["used"].get(m, 0) >= GV_DAILY or GV["busy"].get(m, 0) > time.time():
+                    continue
+            t0 = time.time()
+            try:
+                with GV_SEM:
+                    r = requests.post(f"https://generativelanguage.googleapis.com/v1beta/models/{m}:generateContent",
+                                      headers={"x-goog-api-key": GEMINI_KEY}, json=body, timeout=(10, 40 + len(text) / 30))
+            except requests.exceptions.RequestException as e:
+                alog(f"[voice] {m} no answer {time.time() - t0:.0f}s {type(e).__name__}")
+                with GV_LOCK:
+                    GV["busy"][m] = time.time() + 30
+                busy_seen = True
+                continue
+            alog(f"[voice] {m} {r.status_code} {time.time() - t0:.1f}s {len(text)} chars")
+            if r.status_code == 200:
+                try:
+                    parts = r.json()["candidates"][0]["content"]["parts"]
+                    part = parts[0].get("inlineData") or parts[0].get("inline_data")
+                    pcm = base64.b64decode(part["data"])
+                    rate = int((re.search(r"rate=(\d+)", part.get("mimeType") or part.get("mime_type") or "") or [0, 24000])[1])
+                except Exception:
+                    with GV_LOCK:
+                        GV["busy"][m] = time.time() + 20
+                    continue
+                with GV_LOCK:
+                    GV["used"][m] = GV["used"].get(m, 0) + 1
+                spoken = len(re.sub(r"[^\u0621-\u064AA-Za-z0-9]", "", text.split("#### TRANSCRIPT")[-1]))
+                if len(pcm) / 2 / rate < spoken * 0.03:
+                    alog(f"[voice] {m} too short: {len(pcm) / 2 / rate:.0f}s for {spoken} letters")
+                    continue
+                return pcm, rate, m
+            msg = r.text
+            low = msg.lower()
+            with GV_LOCK:
+                if r.status_code == 429 and ("perday" in low or "per_day" in low or "per day" in low):
+                    GV["out"].add(m)  # today's allowance of this model is used up
+                elif r.status_code == 429:
+                    GV["busy"][m] = time.time() + 40  # too many this minute
+                    busy_seen = True
+                elif r.status_code in (500, 502, 503, 504):
+                    GV["busy"][m] = time.time() + 15
+                    busy_seen = True
+                else:
+                    GV["busy"][m] = time.time() + 300
+                    alog(f"[voice] {m} {msg[:200]!r}")
+        if gv_left() == 0:
+            raise VoiceLimit("limit")
+        time.sleep(4 + 4 * round_)
+    raise VoiceLimit("busy" if busy_seen else "limit")
+
+
+def _gv_cuts(pcm, rate, sents):
+    """Where one sentence ends and the next begins: the quiet moments in the audio, matched in order to where the
+    sentences should end judging by their length. Returns the sample index of each cut."""
+    import audioop
+    import math
+    n = len(sents)
+    if n <= 1:
+        return []
+    F = int(rate * 0.01) * 2
+    nf = len(pcm) // F
+    if nf < n * 5:
+        return [int(len(pcm) / 2 * (k + 1) / n) for k in range(n - 1)]
+    rms = [audioop.rms(pcm[k * F:(k + 1) * F], 2) for k in range(nf)]
+    srt = sorted(rms)
+    thr = max(120, srt[int(nf * 0.9)] * 0.06)
+    cands, f0 = [], -1
+    for f in range(nf + 1):
+        quiet = f < nf and rms[f] < thr
+        if quiet and f0 < 0:
+            f0 = f
+        if not quiet and f0 >= 0:
+            L = f - f0
+            if L >= 8 and f0 > 3 and f < nf - 3:
+                cands.append(((f0 + f) / 2, L))
+            f0 = -1
+    w = [len(re.sub(r"[^\u0621-\u064AA-Za-z0-9]", "", x)) + 6 for x in sents]
+    tot, cum, exp = sum(w), 0, []
+    for i in range(n - 1):
+        cum += w[i]
+        exp.append(nf * cum / tot)
+    unit = nf / n
+    m = len(cands)
+    if m >= n - 1:
+        INF = float("inf")
+        dp = [[INF] * m for _ in range(n - 1)]
+        bk = [[-1] * m for _ in range(n - 1)]
+        for i in range(n - 1):
+            best, bj = INF, -1
+            for j in range(m):
+                if i > 0 and j > 0 and dp[i - 1][j - 1] < best:
+                    best, bj = dp[i - 1][j - 1], j - 1
+                prev = 0.0 if i == 0 else best
+                if prev == INF:
+                    continue
+                d = (cands[j][0] - exp[i]) / unit
+                dp[i][j] = prev + d * d - 0.35 * math.log(cands[j][1])
+                bk[i][j] = bj
+        j = min(range(m), key=lambda j: dp[n - 2][j])
+        if dp[n - 2][j] < INF:
+            cuts = [0.0] * (n - 1)
+            for i in range(n - 2, -1, -1):
+                cuts[i] = cands[j][0]
+                j = bk[i][j]
+            return [int(c * F / 2) for c in cuts]
+    out = []  # too few quiet moments: cut at the quietest point near where each sentence should end
+    for e in exp:
+        lo, hi = max(0, int(e - unit * 0.3)), min(nf, int(e + unit * 0.3) + 1)
+        f = min(range(lo, hi), key=lambda f: rms[f]) if hi > lo else int(e)
+        out.append(int(f * F / 2))
+    return sorted(out)
+
+
+_AR_DIAC = re.compile(r"[\u064B-\u065F\u0670\u06D6-\u06ED\u0640]")
+_AR_FOLD = str.maketrans("أإآٱىةؤئ٠١٢٣٤٥٦٧٨٩", "اااايهوي0123456789")
+
+
+def _gv_norm(w):
+    w = re.sub(r"[^\w]", "", _AR_DIAC.sub("", w).translate(_AR_FOLD))
+    if len(w) > 3 and w[0] == "و":
+        w = w[1:]
+    if len(w) > 4 and w.startswith("ال"):
+        w = w[2:]
+    return w
+
+
+def _gv_listen(pcm, rate):
+    """Groq's listener on the produced audio: [(word, start, end)] or None."""
+    import io
+    import wave
+    import requests
+    if not GROQ_KEY:
+        return None
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(rate)
+        wf.writeframes(pcm)
+    for model in ("whisper-large-v3", "whisper-large-v3-turbo"):
+        try:
+            r = requests.post("https://api.groq.com/openai/v1/audio/transcriptions",
+                              headers={"Authorization": f"Bearer {GROQ_KEY}"},
+                              files={"file": ("voice.wav", buf.getvalue(), "audio/wav")},
+                              data={"model": model, "language": "ar", "response_format": "verbose_json",
+                                    "temperature": "0", "timestamp_granularities[]": "word"}, timeout=(10, 60))
+        except Exception:
+            continue
+        if r.status_code == 200:
+            words = r.json().get("words") or []
+            return [(x.get("word") or "", float(x.get("start", 0)), float(x.get("end", 0))) for x in words]
+        alog(f"[voice] listen {model} {r.status_code}")
+    return None
+
+
+def _gv_quiet(pcm, rate):
+    import audioop
+    F = int(rate * 0.01) * 2
+    nf = len(pcm) // F
+    rms = [audioop.rms(pcm[k * F:(k + 1) * F], 2) for k in range(nf)]
+    thr = max(120, sorted(rms)[int(nf * 0.9)] * 0.06) if nf else 0
+    return rms, thr
+
+
+def _gv_cuts_heard(pcm, rate, sents, words):
+    """Cuts from where each sentence's words were heard. Returns (start, cuts, end) in samples, or None.
+    A sentence whose words were not heard clearly takes the longest pauses between its neighbours."""
+    import difflib
+    orig, owner = [], []
+    for k, x in enumerate(sents):
+        for w in x.split():
+            n = _gv_norm(w)
+            if n:
+                orig.append(n)
+                owner.append(k)
+    heard = [_gv_norm(w) for w, _, _ in words]
+    if len(orig) < 2 or len(heard) < 2:
+        return None
+    sm = difflib.SequenceMatcher(None, orig, heard, autojunk=False)
+    match = {}
+    for a, b, size in sm.get_matching_blocks():
+        for d in range(size):
+            match[a + d] = b + d
+    if len(match) < len(orig) * 0.5:
+        return None
+    rms, thr = _gv_quiet(pcm, rate)
+    nf = len(rms)
+    runs, f0 = [], -1  # quiet stretches of 30 ms or more: (first frame, last frame)
+    for f in range(nf + 1):
+        q = f < nf and rms[f] < thr
+        if q and f0 < 0:
+            f0 = f
+        if not q and f0 >= 0:
+            if f - f0 >= 3:
+                runs.append((f0, f - 1))
+            f0 = -1
+    n = len(sents)
+    beg, fin = [None] * n, [None] * n  # when each sentence's first and last heard words were said (seconds)
+    for k in range(n):
+        idx = [i for i, o in enumerate(owner) if o == k]
+        hit = [match[i] for i in idx if i in match]
+        if hit:
+            beg[k], fin[k] = words[hit[0]][1], words[hit[-1]][2]
+    cuts, prev, k = [], 0, 1
+    while k < n:
+        # boundaries k..j-1 share one stretch when the sentences between them were not heard
+        j = k
+        while j < n and beg[j] is None:
+            j += 1
+        left = next((fin[i] for i in range(k - 1, -1, -1) if fin[i] is not None), 0.0)
+        right = beg[j] if j < n else nf / 100
+        need = (j - k) + (1 if j < n else 0)
+        lo = max(prev + 10, int((min(left, right) - 0.35) * 100))
+        hi = min(nf - 1, int((max(left, right) + 0.35) * 100))
+        if hi <= lo:
+            return None
+        # only the part of a pause inside the stretch counts (a long pause that just touches its edge belongs elsewhere)
+        inside = [(max(lo, r[0]), min(hi, r[1])) for r in runs if r[1] >= lo and r[0] <= hi]
+        cand = sorted([r for r in inside if r[1] - r[0] >= 2], key=lambda r: r[1] - r[0], reverse=True)[:need]
+        mids = sorted((r[0] + r[1]) // 2 for r in cand)
+        while len(mids) < need:  # too few pauses: share out the stretch by the sentences' lengths
+            mids = sorted(mids + [lo + (hi - lo) * (len(mids) + 1) // (need + 1)])
+        cuts.extend(mids)
+        prev = cuts[-1]
+        k = j + 1
+    cuts = cuts[:n - 1]
+    if len(cuts) != n - 1 or any(b <= a for a, b in zip(cuts, cuts[1:])):
+        return None
+    # speech before the first sentence (an instruction read aloud) or after the last one is dropped
+    start = 0
+    if beg[0] is not None and beg[0] > 1.5 and 0 in owner and owner.index(0) in match:
+        cand = [r for r in runs if (beg[0] - 1.2) * 100 <= r[1] <= beg[0] * 100 + 10]
+        if cand:
+            start = max(0, max(cand, key=lambda r: r[1] - r[0])[1] - 8)
+            if cuts and start >= cuts[0]:
+                start = 0
+    end = nf
+    if fin[n - 1] is not None and nf / 100 - fin[n - 1] > 2.5:
+        end = min(nf, int((fin[n - 1] + 0.6) * 100))
+    F = int(rate * 0.01)
+    return start * F, [c * F for c in cuts], end * F
+
+
+def _gv_clips(pcm, rate, cuts, work):
+    """The group's audio cut into one small MP3 per sentence (one pass of the encoder)."""
+    work.mkdir(parents=True, exist_ok=True)
+    cmd = ["ffmpeg", "-y", "-loglevel", "error", "-f", "s16le", "-ar", str(rate), "-ac", "1", "-i", "pipe:0",
+           "-c:a", "libmp3lame", "-b:a", "48k", "-reservoir", "0", "-compression_level", "7"]
+    if cuts:
+        cmd += ["-f", "segment", "-segment_format", "mp3", "-segment_format_options", "id3v2_version=0:write_xing=0",
+                "-segment_times", ",".join(f"{c / rate:.3f}" for c in cuts), "-reset_timestamps", "1", str(work / "c%03d.mp3")]
+    else:
+        cmd += ["-f", "mp3", "-id3v2_version", "0", "-write_xing", "0", str(work / "c000.mp3")]
+    subprocess.run(cmd, input=pcm, capture_output=True, timeout=240)
+    return sorted(work.glob("c*.mp3"))
+
+
+def gv_group(sents, mode="notes", only=None, info=None, keep=True):
+    """Audio for a group of sentences in one request: [(mp3 bytes), …] one per sentence, kept on the server too."""
+    GV_DIR.mkdir(parents=True, exist_ok=True)
+    if random.random() < 0.05:
+        old = time.time() - 2 * 86400
+        for f in GV_DIR.glob("*.mp3"):
+            try:
+                if f.stat().st_mtime < old:
+                    f.unlink()
+            except Exception:
+                pass
+    keys = [hashlib.sha1(f"{GV_VOICE}|{mode}|{x.strip()}".encode()).hexdigest()[:20] for x in sents]
+    have = [GV_DIR / f"{k}.mp3" for k in keys]
+    if keep and all(h.exists() for h in have):
+        return [h.read_bytes() for h in have], "kept"
+    t0 = time.time()
+    pcm, rate, model = _gv_call(_gv_text(sents, mode), mode, only)
+    t1 = time.time()
+    words = _gv_listen(pcm, rate) or []
+    heard = _gv_cuts_heard(pcm, rate, sents, words)
+    if info is not None:
+        info.update(model=model, google_s=round(t1 - t0, 1), listen_s=round(time.time() - t1, 1),
+                    audio_s=round(len(pcm) / 2 / rate, 1), first_heard=" ".join(w for w, _, _ in words[:14]),
+                    last_heard=" ".join(w for w, _, _ in words[-6:]), method="heard" if heard else "estimate")
+    if heard:
+        start, cuts, end = heard
+        if info is not None:
+            info.update(trim_start_s=round(start / rate, 2), trim_end_s=round((len(pcm) / 2 - end) / rate, 2))
+        pcm = pcm[start * 2:end * 2]
+        cuts = [c - start for c in cuts]
+    else:
+        alog(f"[voice] cuts by estimate ({len(sents)} sentences)")
+        cuts = _gv_cuts(pcm, rate, sents)
+    work = GV_DIR / f"tmp-{uuid.uuid4().hex[:8]}"
+    try:
+        files = _gv_clips(pcm, rate, cuts, work)
+        clips = [f.read_bytes() for f in files]
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+    if len(clips) != len(sents):  # the encoder made a different number of pieces: fall back to even pieces
+        alog(f"[voice] {len(clips)} pieces for {len(sents)} sentences")
+        while len(clips) < len(sents):
+            clips.append(clips[-1] if clips else b"")
+        clips = clips[:len(sents)]
+    for h, c in zip(have, clips):
+        try:
+            h.write_bytes(c)
+        except Exception:
+            pass
+    return clips, model
+
+
+@app.post("/api/gvoice")
+async def gvoice(request: Request):
+    import base64
+    if not GEMINI_KEY:
+        return JSONResponse({"error": "voice_off"}, status_code=503)
+    j = await request.json()
+    if not GV_PUBLIC and (not ADMIN_TOKEN or j.get("t") != ADMIN_TOKEN):
+        raise HTTPException(404, "not_found")
+    sents = [str(x)[:600] for x in (j.get("sents") or [])][:80]
+    if not sents or sum(len(x) for x in sents) > 5200:
+        raise HTTPException(400, "bad_group")
+    owner = bool(ADMIN_TOKEN) and j.get("t") == ADMIN_TOKEN
+    mode = j.get("mode") if owner and j.get("mode") in ("notes", "sys", "plain") else "notes"
+    only = [j["model"]] if owner and j.get("model") in GV_MODELS else None
+    info = {} if owner and j.get("debug") else None
+    try:
+        clips, model = await asyncio.to_thread(gv_group, sents, mode, only, info, not (owner and j.get("fresh")))
+    except VoiceLimit as e:
+        return JSONResponse({"error": "voice_" + str(e), "reset": _gv_reset_text(), "left": gv_left()},
+                            status_code=429 if str(e) == "limit" else 503)
+    out = {"clips": [base64.b64encode(c).decode() for c in clips], "model": model, "left": gv_left()}
+    if info is not None:
+        out["info"] = info
+    return out
 
 
 @app.post("/api/owner/gtts")
@@ -2248,7 +2665,7 @@ def tts(body: TTSIn):
 @app.get("/api/status")
 def status():
     # says only whether a Google key is set (never the key itself), and the last assistant error if any
-    return {"ok": True, "claude": bool(find_claude()), "gemini_key": bool(GEMINI_KEY)}
+    return {"ok": True, "claude": bool(find_claude()), "gemini_key": bool(GEMINI_KEY), "gvoice": bool(GEMINI_KEY and GV_PUBLIC)}
 
 
 @app.get("/api/owner/log")
