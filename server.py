@@ -1332,7 +1332,7 @@ def condense(segs, style):
         prompt = CONDENSE_PROMPT.format(how=how) + "\n".join(f"{n + 1}| {segs[i]['x']}" for n, i in enumerate(g))
         try:  # the big assistant writes clearly; the second one only if its daily limit is used up
             txt = smart_chat(prompt, budget=90, max_tokens=7000, effort="medium")
-            alog(f"[condense] answer starts: {txt[:120]!r}")
+            alog(f"[condense] answer: {len(txt)} characters")  # never the text itself: it is the user's
         except ClaudeUnavailable as e:
             alog(f"[groq-chat] condense skipped: {e!r}"[:160])
             return {}
@@ -1673,12 +1673,13 @@ def _gtts_work(text, voice, model):
     body = {"contents": [{"parts": [{"text": text}]}],
             "generationConfig": {"responseModalities": ["AUDIO"],
                                  "speechConfig": {"voiceConfig": {"prebuiltVoiceConfig": {"voiceName": voice}}}}}
-    tried = []
+    tried, heads = [], []
     for name in names:
         t0 = time.time()
         r = requests.post(f"https://generativelanguage.googleapis.com/v1beta/models/{name}:generateContent",
                           headers={"x-goog-api-key": GEMINI_KEY}, json=body, timeout=180)
         tried.append(f"{name} {r.status_code} {time.time() - t0:.0f}s {r.text[:2500] if r.status_code != 200 else ''}")
+        heads.append(f"{name} {r.status_code} {time.time() - t0:.0f}s")
         if r.status_code != 200:
             continue
         try:
@@ -1693,7 +1694,8 @@ def _gtts_work(text, voice, model):
         p = subprocess.run(["ffmpeg", "-loglevel", "error", "-f", "s16le", "-ar", str(rate), "-ac", "1", "-i", "pipe:0",
                             "-b:a", "64k", "-f", "mp3", "pipe:1"], input=pcm, capture_output=True)
         from fastapi.responses import Response
-        return Response(p.stdout, media_type="audio/mpeg", headers={"X-Model": name, "X-Tried": " | ".join(tried)[:900].encode("ascii", "ignore").decode()})
+        # a header must be one plain line: Google's messages have line breaks, which made the server fail with 502
+        return Response(p.stdout, media_type="audio/mpeg", headers={"X-Model": name, "X-Tried": " | ".join(heads)[:900]})
     return JSONResponse({"tried": tried, "models": names}, status_code=409)  # (the host hides 502 bodies)
 
 
@@ -1805,7 +1807,27 @@ def tts(body: TTSIn):
 @app.get("/api/status")
 def status():
     # says only whether a Google key is set (never the key itself), and the last assistant error if any
-    return {"ok": True, "claude": bool(find_claude()), "gemini_key": bool(GEMINI_KEY), "assistant_error": LAST_AI_ERROR[0], "assistant_log": ASSIST_LOG[-15:], "models": _MODEL_CACHE["list"][:6]}
+    return {"ok": True, "claude": bool(find_claude()), "gemini_key": bool(GEMINI_KEY)}
+
+
+@app.get("/api/owner/log")
+def owner_log(t: str = ""):
+    """The work log (which assistant answered, how long it took): for the owner only."""
+    if not ADMIN_TOKEN or t != ADMIN_TOKEN:
+        raise HTTPException(404, "not_found")
+    return {"assistant_error": LAST_AI_ERROR[0], "assistant_log": ASSIST_LOG[-40:], "models": _MODEL_CACHE["list"][:8]}
+
+
+@app.get("/api/owner/gmodels")
+def owner_gmodels(t: str = ""):
+    """Google's speech models this key can use (owner only)."""
+    import requests
+    if not ADMIN_TOKEN or t != ADMIN_TOKEN or not GEMINI_KEY:
+        raise HTTPException(404, "not_found")
+    r = requests.get("https://generativelanguage.googleapis.com/v1beta/models", params={"pageSize": 300},
+                     headers={"x-goog-api-key": GEMINI_KEY}, timeout=20)
+    return [{"name": m["name"].split("/")[-1], "methods": m.get("supportedGenerationMethods"), "out": m.get("outputTokenLimit"),
+             "in": m.get("inputTokenLimit")} for m in r.json().get("models", []) if "tts" in m["name"] or "audio" in m["name"]]
 
 
 # ---------------------------------------------------------------- background recording
