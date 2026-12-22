@@ -880,6 +880,12 @@ def prepare_worker(job, src: Path, name: str, use_claude: bool):
 
         done_layer = [{"n": k, "text": v} for k, v in sorted(layer.items())]
         result, note, engine = [], "", ("layer" if done_layer else "local")
+        if pages and not use_claude and not has_ocr():
+            # the box was unticked, but this server has no page reader of its own: a page with its own text keeps
+            # that text, and a page that is only a picture still goes to the assistant instead of coming back empty
+            result.extend({"n": p["n"], "text": soft[p["n"]]} for p in pages if p["n"] in soft)
+            pages = [p for p in pages if p["n"] not in soft]
+            use_claude = True
         if use_claude and pages:
             try:
                 # every page goes to Claude at the same time (one request per page), so two pages
@@ -2033,21 +2039,72 @@ def index(request: Request):
     return HTMLResponse(_abs_images(html, request), headers={"Cache-Control": "no-store"})
 
 
+def save_upload(up, dst):
+    """Copies an upload in small pieces, so a long recording never fills the small server's memory."""
+    up.file.seek(0)
+    with open(dst, "wb") as out:
+        shutil.copyfileobj(up.file, out, 1 << 20)
+
+
+PHOTO_LOCK = threading.Lock()  # one picture at a time: opening a phone photo takes much of the small server's memory
+
+
+def photo_to_jpeg(src, out):
+    """Phone photos: iPhone's own kind (HEIC) and other pictures become an upright JPEG that every reader understands."""
+    try:
+        from PIL import Image, ImageOps
+        try:
+            import pillow_heif
+            pillow_heif.register_heif_opener()
+        except Exception:
+            pass
+        with PHOTO_LOCK, Image.open(src) as im:
+            if im.format != "JPEG" and im.width * im.height > 26_000_000:
+                raise HTTPException(400, "photo_big")
+            im.draft("RGB", (3000, 3000))  # a JPEG opens at a smaller size straight away
+            im.thumbnail((3000, 3000))  # made smaller before anything else: the server's memory is small
+            im = ImageOps.exif_transpose(im)
+            if im.mode in ("RGBA", "LA", "P", "PA"):  # a see-through background becomes white paper, not black
+                im = im.convert("RGBA")
+                paper = Image.new("RGB", im.size, "white")
+                paper.paste(im, mask=im.getchannel("A"))
+                im = paper
+            elif im.mode != "RGB":
+                im = im.convert("RGB")
+            im.save(out, "JPEG", quality=90)
+        return out
+    except HTTPException:
+        raise
+    except Exception as e:
+        print("[photo]", repr(e)[:200], flush=True)
+    if shutil.which("sips"):  # the Mac's own converter
+        subprocess.run(["sips", "-s", "format", "jpeg", str(src), "--out", str(out)], capture_output=True)
+        if out.exists():
+            return out
+    return None
+
+
 @app.post("/api/prepare")
 async def prepare(file: UploadFile = File(...), use_claude: bool = True):
+    ext = Path(file.filename or "").suffix.lower()
+    picture = (file.content_type or "").startswith("image/") or ext in (".png", ".jpg", ".jpeg", ".webp", ".heic", ".heif")
+    if ext != ".pdf" and not picture:
+        raise HTTPException(400, "bad_type")
     jid, job = new_job("prepare")
     work = JOBS / jid
     work.mkdir()
-    ext = Path(file.filename or "").suffix.lower()
-    if ext not in (".pdf", ".png", ".jpg", ".jpeg", ".webp", ".heic"):
-        raise HTTPException(400, "bad_type")
-    src = work / f"source{ext}"
-    src.write_bytes(await file.read())
-    if ext == ".heic":
-        if not shutil.which("sips"):  # the online server has no Mac converter for iPhone photos
-            raise HTTPException(400, "bad_type")
-        subprocess.run(["sips", "-s", "format", "png", str(src), "--out", str(work / "source.png")], capture_output=True)
-        src = work / "source.png"
+    src = work / f"source{ext or '.img'}"
+    save_upload(file, src)
+    if ext not in (".pdf", ".png", ".webp"):
+        try:
+            ready = await asyncio.to_thread(photo_to_jpeg, src, work / "page.jpg")
+            if not ready and ext not in (".jpg", ".jpeg"):
+                raise HTTPException(400, "bad_type")
+        except HTTPException:
+            shutil.rmtree(work, ignore_errors=True)
+            JOBS_STATE.pop(jid, None)
+            raise
+        src = ready or src
     threading.Thread(target=prepare_worker, args=(job, src, file.filename or "ملف", use_claude), daemon=True).start()
     return {"job": jid}
 
@@ -2066,9 +2123,10 @@ async def transcribe(files: list[UploadFile] = File(...), style: str = Form("tid
         ext = Path(f.filename or "").suffix.lower()
         if ext not in AUDIO_EXT and not (f.content_type or "").startswith(("audio/", "video/")):
             shutil.rmtree(work, ignore_errors=True)
-            raise HTTPException(400, "bad_type")
+            JOBS_STATE.pop(jid, None)
+            raise HTTPException(400, "bad_audio")
         src = work / f"audio-{k + 1}{ext or '.bin'}"
-        src.write_bytes(await f.read())
+        save_upload(f, src)
         name = re.sub(r"\.[^.]+$", "", f.filename or "") or f"تسجيل {k + 1}"
         saved.append((src, name))
     words = [w.strip() for w in re.split(r"[،,\n]+", vocab or "") if 1 < len(w.strip()) <= 60]
