@@ -812,6 +812,7 @@ function renderLibrary(){
       lsSet(LIB_KEY, lsGet(LIB_KEY, []).filter(function(x){ return x.id !== it.id; }));
       if (it.kind === 'voice') blobDelAll(it.id);
       if (P && P.item.id === it.id) { pausePlayer(); P = null; }
+      gSweep();
       renderLibrary();
     });
     acts.appendChild(open); acts.appendChild(del);
@@ -1076,6 +1077,18 @@ async function gdbKeys(){
   return new Promise(function(res){ try { var r = db.transaction('clips').objectStore('clips').getAllKeys(); r.onsuccess = function(){ res(r.result || []); }; r.onerror = function(){ res([]); }; } catch (e) { res([]); } });
 }
 gdbKeys().then(function(ks){ ks.forEach(function(k){ gHave.add(k); }); });
+/* the saved voice goes with its notebook: sentences that no notebook has any more leave this device */
+async function gSweep(){
+  try {
+    var keep = new Set(), add = function(s){ keep.add(gKey(s.say)); };
+    lsGet(LIB_KEY, []).forEach(function(o){ if (o.kind !== 'voice') buildSents(o.text).forEach(add); });
+    if (P) P.sents.forEach(add);
+    var old = (await gdbKeys()).filter(function(k){ return !keep.has(k); }), db = old.length && await gdbOpen();
+    if (!db) return;
+    var st = db.transaction('clips', 'readwrite').objectStore('clips');
+    old.forEach(function(k){ st.delete(k); gHave.delete(k); delete gMem[k]; });
+  } catch (e) {}
+}
 function b64Blob(b64, type){ var bin = atob(b64), n = bin.length, u = new Uint8Array(n); for (var k = 0; k < n; k++) u[k] = bin.charCodeAt(k); return new Blob([u], { type: type }); }
 function gErr(code, reset){ var e = new Error(code); e.gv = code; e.reset = reset; return e; }
 /* one request for the sentences from i on: small at the very start (sound in a few seconds),
