@@ -850,10 +850,13 @@ def prepare_worker(job, src: Path, name: str, use_claude: bool):
         is_pdf = src.suffix.lower() == ".pdf"
         job["stage"] = "نفتح الملف…"
         if is_pdf:
-            doc = fitz.open(str(src))
-            if doc.needs_pass:
+            try:
+                doc = fitz.open(str(src))
+                total = 0 if doc.needs_pass else doc.page_count
+            except Exception:  # an empty or damaged file
+                total = 0
+            if not total:
                 raise RuntimeError("bad_pdf")
-            total = doc.page_count
             n = min(total, MAX_PAGES)
             job["stage"] = "نقرأ نص الملف…"
             try:

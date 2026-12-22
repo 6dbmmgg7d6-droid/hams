@@ -573,6 +573,7 @@ $('mic').addEventListener('click', async function(){
 });
 
 /* ---------- converting ---------- */
+var OFFLINE = /^(localhost|127\.)/.test(location.hostname) ? 'الموقع مو شغّال. شغّل ملف «تشغيل همس» ثم حدّث الصفحة.' : 'ما قدرنا نوصل للموقع. تأكد من الإنترنت ثم حدّث الصفحة.';
 var ERRS = {
   bad_pdf: 'تعذّر فتح الملف. تأكد أنه سليم وغير محمي بكلمة سر.',
   ai_busy: 'المساعد الذكي عند «جوجل» زحمة الحين أو خلص حدّه المجاني لليوم، فما قدرنا نكمل. جرّب بعد دقايق.',
@@ -587,13 +588,14 @@ var ERRS = {
 function setProgress(f, label){ $('bar').style.width = Math.round(clamp(f, 0, 1) * 100) + '%'; if (label) $('stage').textContent = label; }
 async function convertDoc(){
   var f = S.file; if (!f) return;
-  showErr('err', ''); show('work'); document.body.classList.add('playing'); setProgress(0.02, 'نرفع الملف…'); $('live').textContent = '';
+  showErr('err', ''); S.vstop = false; show('work'); document.body.classList.add('playing'); setProgress(0.02, 'نرفع الملف…'); $('live').textContent = '';
   try {
     var fd = new FormData(); fd.append('file', f, f.name);
-    var r = await (await api('/api/prepare?use_claude=' + ($('use-claude').checked ? 'true' : 'false'), { method: 'POST', body: fd })).json();
-    S.job = r.job;
+    var r = await (await api('/api/prepare?use_claude=' + ($('use-claude').checked ? 'true' : 'false'), { method: 'POST', body: fd, signal: (S.up = new AbortController()).signal })).json();
+    S.up = null; S.job = r.job;
     while (true) {
       await sleep(700);
+      if (S.vstop) throw stopped();
       var j = await (await api('/api/jobs/' + r.job)).json();
       setProgress(j.progress, j.stage ? toAr(j.stage) : '');
       $('live').textContent = j.live || '';
@@ -605,11 +607,12 @@ async function convertDoc(){
       if (j.status === 'error') { var e = new Error('job'); e.code = j.error; throw e; }
     }
   } catch (e) {
-    S.job = null; document.body.classList.remove('playing'); show('home');
-    if (e.code !== 'cancelled') showErr('err', ERRS[e.code] || (e.status ? 'صار خطأ أثناء التجهيز. جرّب مرة ثانية.' : 'الموقع مو شغّال. شغّل ملف «تشغيل همس» ثم حدّث الصفحة.'));
+    S.job = S.up = null; document.body.classList.remove('playing'); show('home');
+    if (e.code !== 'cancelled' && !S.vstop) showErr('err', ERRS[e.code] || (e.code || e.status ? 'صار خطأ أثناء التجهيز. جرّب مرة ثانية.' : OFFLINE));
   }
 }
-$('stop').addEventListener('click', function(){ S.vstop = true; if (S.job) fetch('/api/jobs/' + S.job + '/cancel', { method: 'POST' }); });
+$('stop').addEventListener('click', function(){ S.vstop = true; if (S.up) S.up.abort(); if (S.job) fetch('/api/jobs/' + S.job + '/cancel', { method: 'POST' }).catch(function(){}); });
+function stopped(){ var e = new Error('job'); e.code = 'cancelled'; return e; }
 
 async function convertVoice(){
   var files = S.vfiles.slice(); if (!files.length) return;
@@ -619,11 +622,11 @@ async function convertVoice(){
     var fd = new FormData();
     files.forEach(function(f){ fd.append('files', f, f.name); });
     fd.append('style', S.vstyle); fd.append('lang', S.vlang); fd.append('vocab', $('vocab').value || '');
-    var r = await (await api('/api/transcribe', { method: 'POST', body: fd })).json();
-    S.job = r.job;
+    var r = await (await api('/api/transcribe', { method: 'POST', body: fd, signal: (S.up = new AbortController()).signal })).json();
+    S.up = null; S.job = r.job;
     while (true) {
       await sleep(1000);
-      if (S.vstop) { var c = new Error('job'); c.code = 'cancelled'; throw c; }
+      if (S.vstop) throw stopped();
       var j = await (await api('/api/jobs/' + r.job)).json();
       setProgress(Math.max(j.progress, 0.08), j.stage ? toAr(j.stage) : '');
       if (j.status === 'done') {
@@ -638,8 +641,8 @@ async function convertVoice(){
       if (j.status === 'error') { var e = new Error('job'); e.code = j.error; throw e; }
     }
   } catch (e) {
-    S.job = null; document.body.classList.remove('playing'); show('home');
-    if (e.code !== 'cancelled') showErr('err', ERRS[e.code] || (e.status ? 'صار خطأ أثناء الكتابة. جرّب مرة ثانية.' : 'الموقع مو شغّال. حدّث الصفحة وجرّب مرة ثانية.'));
+    S.job = S.up = null; document.body.classList.remove('playing'); show('home');
+    if (e.code !== 'cancelled' && !S.vstop) showErr('err', ERRS[e.code] || (e.code || e.status ? 'صار خطأ أثناء الكتابة. جرّب مرة ثانية.' : OFFLINE));
   }
 }
 
@@ -915,7 +918,7 @@ async function openPlayer(item){
   $('p-note').textContent = note; $('p-note').hidden = !note;
   $('txt').value = item.text; $('edit-card').hidden = true; $('exp-note').textContent = '';
   $('b-loop').setAttribute('aria-pressed', 'false');
-  showErr('p-err', st ? '' : 'الموقع مو شغّال. شغّل ملف «تشغيل همس» ثم حدّث الصفحة.');
+  showErr('p-err', st ? '' : OFFLINE);
   buildSpeeds(); renderMarks(); show('player'); renderBook(true); ui();
   if (gOn()) { $('rec-txt').textContent = ''; clearInterval(recTimer); } else await startRecording();
   /* start reading right away, no button, no download */
