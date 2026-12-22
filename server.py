@@ -1676,8 +1676,13 @@ def _gtts_work(text, voice, model):
     tried, heads = [], []
     for name in names:
         t0 = time.time()
-        r = requests.post(f"https://generativelanguage.googleapis.com/v1beta/models/{name}:generateContent",
-                          headers={"x-goog-api-key": GEMINI_KEY}, json=body, timeout=180)
+        try:  # a long text can take minutes to be spoken
+            r = requests.post(f"https://generativelanguage.googleapis.com/v1beta/models/{name}:generateContent",
+                              headers={"x-goog-api-key": GEMINI_KEY}, json=body, timeout=(10, 900))
+        except requests.exceptions.RequestException as e:
+            tried.append(f"{name} no answer {time.time() - t0:.0f}s {type(e).__name__}")
+            heads.append(f"{name} no answer")
+            continue
         tried.append(f"{name} {r.status_code} {time.time() - t0:.0f}s {r.text[:2500] if r.status_code != 200 else ''}")
         heads.append(f"{name} {r.status_code} {time.time() - t0:.0f}s")
         if r.status_code != 200:
@@ -1815,7 +1820,7 @@ def owner_log(t: str = ""):
     """The work log (which assistant answered, how long it took): for the owner only."""
     if not ADMIN_TOKEN or t != ADMIN_TOKEN:
         raise HTTPException(404, "not_found")
-    return {"assistant_error": LAST_AI_ERROR[0], "assistant_log": ASSIST_LOG[-40:], "models": _MODEL_CACHE["list"][:8]}
+    return {"build": "voice-test-2", "assistant_error": LAST_AI_ERROR[0], "assistant_log": ASSIST_LOG[-40:], "models": _MODEL_CACHE["list"][:8]}
 
 
 @app.get("/api/owner/gmodels")
