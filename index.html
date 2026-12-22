@@ -1303,7 +1303,7 @@ async function playIdx(){
   if (!P || !P.playing) return;
   clearTimeout(waitTimer);
   if (P.idx >= P.sents.length) { P.playing = false; P.idx = 0; setPlaying(false); savePos(); P.item.done = true; updateLib(P.item.id, { done: true }); renderBook(true); ui(); return; }
-  var my = P.idx, doc = P.doc;
+  var my = P.idx, doc = P.doc, me = P;
   postJSON('/api/record/pos', { doc: P.doc, pos: P.idx }).catch(function(){});
   if (P.sents[my].page !== P.viewPage) renderBook(true); else markCur();
   scrollCur(); savePos(); ui(); setPlaying(true);
@@ -1319,7 +1319,7 @@ async function playIdx(){
     audio.src = url; audio.playbackRate = P.speed;
     var startAt = P.startAt; P.startAt = 0;
     audio.onloadedmetadata = function(){
-      if (!P || P.doc !== doc || audio.dataset.i !== String(my)) return;
+      if (P !== me || audio.dataset.i !== String(my)) return;  /* the reading was opened again or edited meanwhile */
       P.durs[my] = audio.duration;
       if (startAt > 0 && startAt < audio.duration) audio.currentTime = startAt;
     };
