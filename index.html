@@ -8,7 +8,7 @@
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <link rel="manifest" href="/manifest.json">
 <meta name="theme-color" content="#07060d">
-<meta name="description" content="همس يقرأ لك ملفاتك المحاسبية بصوت عربي واضح، ويكتب عنك.">
+<meta name="description" content="همس يقرأ لك ملفاتك ومحاضراتك بصوت عربي واضح، ويكتب لك تسجيلاتك.">
 <meta property="og:title" content="همس">
 <meta property="og:description" content="يقرأ لك… ويكتب عنك">
 <meta property="og:image" content="/og.png">
@@ -91,11 +91,11 @@ textarea.ed{width:100%;min-height:200px;border:1px solid rgba(31,42,68,.2);borde
 .work .stage-lbl{color:var(--gold);margin-bottom:14px}
 .track{height:4px;border-radius:4px;background:var(--line);position:relative;overflow:hidden}
 .track>div{position:absolute;inset:0 auto 0 0;width:0;right:0;left:auto;background:linear-gradient(270deg,var(--rose),var(--gold));border-radius:4px;transition:width .3s}
-.work .live{min-height:3em;color:var(--dim);font-size:13px;margin:14px 0;white-space:pre-wrap;overflow-wrap:anywhere}
+.work .live{min-height:3em;color:var(--mute);font-size:13px;margin:14px 0;white-space:pre-wrap;overflow-wrap:anywhere}
 
 /* stage */
 .stage{text-align:center;padding:4px 0 0}
-.doc-lbl{font-size:13px;letter-spacing:2px;color:var(--gold)}
+.doc-lbl{font-size:13px;color:var(--gold)}
 .wave{display:flex;align-items:center;justify-content:center;gap:5px;height:100px;margin:6px 0 2px}
 .wave i{display:block;width:5px;border-radius:5px;background:linear-gradient(180deg,var(--gold),var(--rose));transform:scaleY(.18);transition:transform .4s}
 body.playing .wave i{animation:wv 1.6s ease-in-out infinite}
@@ -113,12 +113,12 @@ body.playing .wave i{animation:wv 1.6s ease-in-out infinite}
 .page p{margin:0}
 .s{cursor:pointer;padding:1px 3px;border-radius:3px;transition:background .2s}
 .s:hover{background:rgba(31,42,68,.07)}
-.s.done{color:#7d796d}
+.s.done{color:#686251}
 .s.cur{background:linear-gradient(100deg,transparent 1%,#fff27a 3%,#ffe94d 97%,transparent 99%);color:var(--navy)}
 .s.mark-b{border-bottom:2px solid var(--red)}
 .pager{position:absolute;bottom:10px;left:0;right:0;display:flex;justify-content:center;gap:10px;font-size:13px;color:#6d6758;pointer-events:none}
-.pgnav{max-width:1060px;margin:0 auto;display:flex;align-items:center;justify-content:space-between;padding:8px 26px;background:#ece3cf;color:#6d6758;font-size:13px;border-top:1px solid rgba(0,0,0,.06)}
-.pgnav button{color:var(--red);font-weight:600;padding:2px 8px}
+.pgnav{max-width:1060px;margin:0 auto;display:flex;align-items:center;justify-content:space-between;padding:8px 26px;background:#ece3cf;color:#5f594a;font-size:13px;border-top:1px solid rgba(0,0,0,.06)}
+.pgnav button{color:#a5372b;font-weight:600;padding:2px 8px}
 .pgnav button:disabled{color:#b9b19f;cursor:default}
 
 /* deck */
@@ -141,14 +141,14 @@ body.playing .reel{animation:spin 3s linear infinite}
 .skipc{position:relative;width:58px;height:58px;display:flex;flex-direction:column;align-items:center;justify-content:center;color:var(--ink);line-height:1.1}
 .skipc svg{position:absolute;inset:0;width:100%;height:100%;color:rgba(233,180,76,.7)}
 .skipc b{font-size:15px;font-weight:600;direction:ltr}
-.skipc small{font-size:10px;color:var(--mute)}
+.skipc small{font-size:12px;color:var(--mute)}
 .skipc:hover svg{color:var(--gold)}
 .c.sm svg{width:16px;height:16px}
 .play{width:66px;height:66px;border-radius:50%;background:var(--ink);color:var(--bg);display:grid;place-items:center;box-shadow:0 0 40px rgba(233,180,76,.35)}
 .play svg{width:24px;height:24px}
 .prog{flex:1;min-width:0}
 .prog .meta{display:flex;justify-content:space-between;color:var(--mute);font-size:13px;margin-bottom:6px;gap:10px}
-.prog input[type=range]{width:100%;accent-color:var(--gold);height:20px;margin:0}
+.prog input[type=range]{width:100%;accent-color:var(--gold);height:24px;margin:0}
 .tools{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-top:16px;padding-top:14px;border-top:1px solid var(--line)}
 .pill{display:inline-flex;align-items:center;gap:6px;min-height:36px;padding:0 14px;border-radius:999px;border:1px solid rgba(255,255,255,.14);color:var(--mute);font-size:13px;background:none}
 .pill:hover{color:var(--ink);border-color:rgba(233,180,76,.5)}
@@ -160,7 +160,7 @@ body.playing .reel{animation:spin 3s linear infinite}
 .grp button{min-height:30px;padding:0 10px;border-radius:999px;color:var(--mute);font-size:13px}
 .grp button[aria-pressed="true"]{background:var(--gold);color:var(--bg)}
 .vol{display:inline-flex;align-items:center;gap:8px;color:var(--mute);font-size:13px}
-.vol input{width:110px;accent-color:var(--gold)}
+.vol input{width:110px;height:24px;accent-color:var(--gold)}
 .marks{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
 .markchip{display:inline-flex;align-items:center;gap:6px;border-radius:999px;background:rgba(196,71,58,.16);color:#f3b2a9;font-size:13px;padding:4px 6px 4px 12px}
 .markchip button{color:#f3b2a9;font-size:15px;width:22px;height:22px;border-radius:50%}
@@ -211,10 +211,10 @@ body.playing .reel{animation:spin 3s linear infinite}
 .vacts{display:flex;flex-wrap:wrap;gap:8px}
 .vpart{max-width:900px;margin:0 auto 26px}
 .vbar{display:flex;align-items:center;gap:12px;background:var(--deck);border:1px solid var(--line);border-bottom:none;border-radius:16px 16px 0 0;padding:10px 16px}
-.vbar b{font-weight:500;font-size:14px;color:var(--gold);flex:none;max-width:40%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.vbar b{font-weight:500;font-size:14px;color:var(--gold);flex:none;max-width:40%;overflow-wrap:anywhere}
 .vbar .vp{width:40px;height:40px;border-radius:50%;background:var(--gold);color:var(--bg);display:grid;place-items:center;flex:none}
 .vbar .vp svg{width:18px;height:18px}
-.vbar input[type=range]{flex:1;min-width:0;accent-color:var(--gold);margin:0}
+.vbar input[type=range]{flex:1;height:24px;min-width:0;accent-color:var(--gold);margin:0}
 .vbar .vt{font-size:13px;color:var(--mute);flex:none;min-width:84px;text-align:center}
 .vbar .miss{color:var(--mute);font-size:13px}
 .vpaper{background:var(--paper);color:var(--navy);border-radius:0 0 10px 10px;padding:18px 26px 22px 30px;position:relative;background-image:repeating-linear-gradient(transparent 0 35px,var(--rule) 35px 36px);background-position:0 18px}
@@ -227,14 +227,14 @@ body.playing .reel{animation:spin 3s linear infinite}
 .vpaper.live .vseg{cursor:pointer}
 .vpaper.live .vseg:hover .tx{background:rgba(31,42,68,.06)}
 .vseg.cur .tx{background:#fff27a}
-.tag{display:inline-block;font-size:11px;padding:1px 9px;border-radius:999px;background:rgba(226,85,122,.14);color:#a3324f;margin-inline-start:6px;vertical-align:middle}
+.tag{display:inline-block;font-size:12px;padding:1px 9px;border-radius:999px;background:rgba(226,85,122,.14);color:#a3324f;margin-inline-start:6px;vertical-align:middle}
 .vtext-only{position:absolute;left:-9999px}
 
 @media (max-width:900px){
   .wrap{padding:0 16px 40px}
   .book{grid-template-columns:1fr}
   .book:before{display:none}
-  .page{height:auto;max-height:380px}
+  .page{height:auto;overflow:visible}
   .deck-row{flex-wrap:wrap;justify-content:center}
   .reels{display:none}
   .prog{flex-basis:100%;order:3}
@@ -243,7 +243,8 @@ body.playing .reel{animation:spin 3s linear infinite}
   .vpaper:after{right:58px}
   .vseg{gap:10px}
   .vseg .ts{width:44px}
-  .vbar b{display:none}
+  .vbar{flex-wrap:wrap}
+  .vbar b{flex:1 1 100%;max-width:none;order:-1}
 }
 .doc-lbl,.now,.page,.vseg .tx{overflow-wrap:anywhere}
 .picked button,.markchip button,.pgnav button,.err .alt,.grp button{position:relative}
@@ -260,6 +261,30 @@ body.playing .reel{animation:spin 3s linear infinite}
 }
 @media (max-width:350px){.hero-wave{gap:3px}.play{width:56px;height:56px}.skipc{width:48px;height:48px}}
 @media (prefers-reduced-motion: reduce){body.playing .wave i,body.playing .reel,body.playing .seal span{animation:none}}
+.priv{position:relative;z-index:1;margin:14px 0 0;text-align:center;font-size:13px;color:#5f594a}
+/* over the wave, so the playing buttons never move down when a message comes */
+.stage{position:relative}
+.stage .err{position:absolute;top:40px;left:0;right:0;z-index:5;width:fit-content;max-width:min(720px,100%);margin:0 auto;background:#3b1a1a}
+/* the ring around the element in use: dark on paper, and around the whole box for the (invisible) file inputs */
+.sheet :focus-visible,.nb :focus-visible,.book :focus-visible,.pgnav :focus-visible,.vpaper :focus-visible,.editor :focus-visible{outline:3px solid var(--navy);outline-offset:2px}
+.dz:has(input:focus-visible){outline:3px solid var(--navy);outline-offset:3px}
+.toast{position:fixed;bottom:22px;left:16px;right:16px;margin:0 auto;width:fit-content;max-width:calc(100% - 32px);z-index:30;display:flex;align-items:center;gap:14px;background:#2a2533;color:var(--ink);border:1px solid rgba(255,255,255,.18);border-radius:14px;padding:10px 16px;font-size:14px}
+.toast[hidden]{display:none}
+.toast button{color:var(--bg);background:var(--gold);border-radius:999px;padding:6px 16px;font-weight:600;flex:none}
+@media (max-width:900px){
+  /* the playing buttons and the messages stay on the screen while the text moves */
+  #view-player{padding-bottom:calc(90px + env(safe-area-inset-bottom))}
+  #view-player .ctrls{position:fixed;bottom:0;left:0;right:0;z-index:20;justify-content:center;background:#1c1823;border-top:1px solid rgba(255,255,255,.14);padding:8px 16px calc(8px + env(safe-area-inset-bottom))}
+  #view-player:has(#txt:focus) .ctrls{display:none}
+  #p-err{position:fixed;left:12px;right:12px;bottom:calc(92px + env(safe-area-inset-bottom));z-index:21;width:auto;max-width:none;top:auto}
+}
+@media (max-width:480px){
+  #view-player .ctrls{justify-content:space-between}
+  .hero{padding-top:4px}.hero-wave{height:40px;margin-bottom:6px}.hero p{margin-bottom:16px}
+  .sheet{padding:20px 30px 22px 20px}.dz{padding:18px 12px}
+  .nb.add{min-height:0;padding:10px}.nb.add>div{display:flex;align-items:center;gap:10px}.nb.add .plus{font-size:30px}
+}
+@media (prefers-reduced-motion: reduce){.mic.on{animation:none}.page{scroll-behavior:auto}}
 </style>
 </head>
 <body>
@@ -285,7 +310,7 @@ body.playing .reel{animation:spin 3s linear infinite}
   <div class="hero">
     <div class="hero-wave wave" id="hero-wave" aria-hidden="true"></div>
     <h2>افتح دفترك، ونقرأه لك</h2>
-    <p>ارفع ملف أو صورة أو ألصق نص. نرتّب القيود والجداول كجمل مفهومة، ونقرأها لك بصوت عربي واضح خلال ثواني.</p>
+    <p>ارفع ملف أو صورة أو ألصق نص، ونقرأه لك بصوت عربي واضح. وإذا عندك تسجيل، نكتبه لك.</p>
   </div>
   <div class="sheet">
     <h3>دفتر جديد</h3>
@@ -296,14 +321,14 @@ body.playing .reel{animation:spin 3s linear infinite}
     </div>
     <div class="dz" id="dz">
       <div class="plus">+</div>
-      <b>اسحب ملفك هنا، أو اضغط لاختياره</b>
+      <b>اختر ملفك من هنا، أو اسحبه</b>
       <span>ملف أو صورة، حتى ٤٠ صفحة</span>
       <input id="file" type="file" accept="application/pdf,.pdf,image/*" aria-label="اختيار ملف">
     </div>
     <div id="voice-box" hidden>
       <div class="dz" id="vdz">
         <div class="plus">+</div>
-        <b>اسحب تسجيلاتك هنا، أو اضغط لاختيارها</b>
+        <b>اختر تسجيلاتك من هنا، أو اسحبها</b>
         <span>تسجيل أو أكثر من الجوال، حتى ساعة ونص للتسجيل الواحد</span>
         <input id="vfile" type="file" multiple accept="audio/*,video/mp4,.m4a,.mp3,.wav,.aac,.ogg,.opus,.webm,.amr,.3gp,.caf,.flac" aria-label="اختيار تسجيلات">
       </div>
@@ -319,9 +344,10 @@ body.playing .reel{animation:spin 3s linear infinite}
       <span class="nm" id="pk-name" dir="auto"></span><span class="sz" id="pk-meta"></span>
       <button type="button" id="pk-clear" aria-label="إزالة الملف">×</button>
     </div>
-    <label class="check" id="claude-opt"><input type="checkbox" id="use-claude" checked><span>تجهيز محاسبي ذكي: يرتّب القيود والجداول ويحوّلها لجمل مفهومة بالسماع.</span></label>
+    <label class="check" id="claude-opt"><input type="checkbox" id="use-claude" checked><span>تجهيز ذكي: يرتّب الجداول والقيود ويحوّلها لجمل مفهومة بالسماع.</span></label>
     <div class="err" id="err" role="alert" hidden></div>
     <div class="go-row"><button type="button" class="btn gold" id="go" disabled>افتح الدفتر واقرأ</button></div>
+    <p class="priv">نرسل ملفاتك وتسجيلاتك لخدمات خارجية، مثل جوجل، عشان نقرأها ونكتبها. لا ترفع شي سري.</p>
   </div>
 </section>
 
@@ -342,11 +368,12 @@ body.playing .reel{animation:spin 3s linear infinite}
   <div class="stage">
     <div class="doc-lbl" id="now-page"></div>
     <div class="wave" id="wave" aria-hidden="true"></div>
-    <p class="now" id="now-text" dir="auto" aria-live="polite"></p>
-    <div class="buffering" id="buffering" hidden>نجهّز الجملة… (تأكد من اتصال الإنترنت)</div>
+    <p class="now" id="now-text" dir="auto"></p>
+    <div class="buffering" id="buffering" hidden>نجهّز الصوت… ثواني بس.</div>
+    <div class="err" id="p-err" role="alert" hidden></div>
   </div>
 
-  <div class="book" id="book">
+  <div class="book" id="book" role="group" aria-label="نص الدفتر، تنقّل بين الجمل بالسهمين فوق وتحت">
     <div class="page right" id="pg-r"></div>
     <div class="page" id="pg-l"></div>
   </div>
@@ -383,7 +410,6 @@ body.playing .reel{animation:spin 3s linear infinite}
     </div>
     <div class="marks" id="marks"></div>
     <div class="under"><span class="note" id="rec-txt"></span><span class="note" id="exp-note"></span></div>
-    <div class="err" id="p-err" role="alert" hidden></div>
     <div class="info" id="p-note" hidden></div>
   </div>
 
@@ -394,6 +420,8 @@ body.playing .reel{animation:spin 3s linear infinite}
     <div class="go-row"><button type="button" class="btn gold" id="apply-txt">تطبيق التعديل</button></div>
   </div>
 </section>
+
+<div class="toast" id="toast" role="status" hidden><span id="toast-t" dir="auto"></span><button type="button" id="undo">تراجع</button></div>
 
 <!-- a voice notebook -->
 <section id="view-voice" hidden>
@@ -432,7 +460,7 @@ function toAr(s){ return String(s).replace(/\d/g, function(d){ return AR[d]; });
 function toLat(s){ return String(s).replace(/[٠-٩]/g, function(d){ return AR.indexOf(d); }).replace(/[۰-۹]/g, function(d){ return '۰۱۲۳۴۵۶۷۸۹'.indexOf(d); }); }
 function fmt(sec){ sec = Math.max(0, Math.round(sec || 0)); var h = Math.floor(sec/3600), m = Math.floor(sec % 3600 / 60), s = sec % 60; return toAr((h ? h + ':' : '') + (m < 10 && h ? '0' : '') + m + ':' + (s < 10 ? '0' : '') + s); }
 function lsGet(k, d){ try { var v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch (e) { return d; } }
-function lsSet(k, v){ try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} }
+function lsSet(k, v){ try { localStorage.setItem(k, JSON.stringify(v)); return true; } catch (e) { return false; } }
 function clamp(v, a, b){ return Math.min(b, Math.max(a, v)); }
 function sizeText(n){ var kb = n / 1024; return kb >= 1024 ? toAr((kb/1024).toFixed(1)).replace('.', '٫') + ' ميغابايت' : toAr(Math.max(1, Math.round(kb))) + ' كيلوبايت'; }
 function sleep(ms){ return new Promise(function(r){ setTimeout(r, ms); }); }
@@ -460,10 +488,15 @@ var V = null; /* the open voice notebook */
 var P = null;
 
 /* ---------- views ---------- */
-function show(name){
+function show(name, back){
+  var from = S.view;
+  if (name === 'work' && !S.busy) name = 'home';
+  if (name === 'voice' && !V) name = 'library';
   if (name === 'home' && S.busy) name = 'work';   /* still preparing: «دفتر جديد» goes back to its progress */
   if (name === 'player' && !P) name = 'library';
   S.view = name;
+  /* the browser's Back goes to the screen before, not out of the site */
+  if (!back) try { if (!S.hist || from === 'work') history.replaceState({ v: name }, ''); else if (name !== from) history.pushState({ v: name }, ''); S.hist = true; } catch (e) {}
   ['home', 'work', 'player', 'library', 'voice'].forEach(function(v){ $('view-' + v).hidden = (v !== name); });
   if (name !== 'voice') stopVoiceAudio();
   if (name !== 'home') micDone();
@@ -479,6 +512,7 @@ function show(name){
   if (name === 'home') refreshStatus();
   window.scrollTo(0, 0);
 }
+window.addEventListener('popstate', function(e){ if (e.state && e.state.v) show(e.state.v, true); });
 document.querySelectorAll('[data-nav]').forEach(function(b){ b.addEventListener('click', function(){ show(b.getAttribute('data-nav')); }); });
 $('brand').addEventListener('click', function(){ show(P ? 'player' : 'home'); });
 function showErr(id, msg){ var e = $(id); e.textContent = msg || ''; e.hidden = !msg; }
@@ -524,6 +558,10 @@ $('dz').addEventListener('dragenter', function(){ $('dz').classList.add('over');
   if (S.mode === 'voice') addVoiceFiles(dt.files); else setFile(dt.files[0]);
 }); });
 $('pk-clear').addEventListener('click', function(){ S.file = null; renderPicked(); });
+document.querySelector('.seg').addEventListener('keydown', function(e){
+  var d = e.key === 'ArrowLeft' ? 1 : e.key === 'ArrowRight' ? -1 : 0, m = ['doc', 'text', 'voice']; if (!d) return;
+  e.preventDefault(); var to = m[(m.indexOf(S.mode) + d + 3) % 3]; setMode(to); $('tab-' + to).focus();
+});
 $('tab-doc').addEventListener('click', function(){ setMode('doc'); });
 $('tab-text').addEventListener('click', function(){ setMode('text'); });
 $('tab-voice').addEventListener('click', function(){ setMode('voice'); });
@@ -610,10 +648,10 @@ $('mic').addEventListener('click', async function(){
 var OFFLINE = /^(localhost|127\.)/.test(location.hostname) ? 'الموقع مو شغّال. شغّل ملف «تشغيل همس» ثم حدّث الصفحة.' : 'ما قدرنا نوصل للموقع. تأكد من الإنترنت وجرّب مرة ثانية.';
 var FULL = 'ما قدرنا نحفظ هذا الدفتر لأن مساحة الموقع في جهازك امتلأت. احذف دفاتر قديمة من «دفاتري».';
 var ERRS = {
-  bad_pdf: 'تعذّر فتح الملف. تأكد أنه سليم وغير محمي بكلمة سر.',
+  bad_pdf: 'ما قدرنا نفتح الملف. تأكد إنه سليم وما عليه كلمة سر.',
   ai_busy: 'المساعد الذكي عند «جوجل» زحمة الحين أو خلص حدّه المجاني لليوم، فما قدرنا نكمل. جرّب بعد دقايق.',
-  empty: 'ما لقيت نصاً مقروءاً في الملف.',
-  timeout: 'استغرق التجهيز وقتاً طويلاً. جرّب ملفاً أصغر.',
+  empty: 'ما لقينا كلام ينقرأ في الملف. جرّب صورة أوضح أو ملف ثاني.',
+  timeout: 'التجهيز طوّل أكثر من اللازم. جرّب ملف أصغر.',
   bad_type: 'ما قدرنا نفتح هذا الملف. ارفع ملف «بي دي إف» أو صورة سليمة.',
   photo_big: 'الصورة حجمها كبير مرة. خذ لها لقطة شاشة وارفعها.',
   too_long: 'التسجيل أطول من ساعة ونص. قسّمه لجزئين وارفعهم مع بعض.',
@@ -727,10 +765,6 @@ async function blobPut(key, blob){
 async function blobGet(key){
   try { var db = await idb(); return await new Promise(function(res){ var q = db.transaction('a').objectStore('a').get(key); q.onsuccess = function(){ res(q.result || null); }; q.onerror = function(){ res(null); }; }); } catch (e) { return null; }
 }
-async function blobDelAll(id){
-  try { var db = await idb(); var t = db.transaction('a', 'readwrite'), st = t.objectStore('a');
-    for (var k = 0; k < 8; k++) st.delete(id + ':' + k); } catch (e) {}
-}
 
 /* ---------- a voice notebook ---------- */
 function tsText(t){ return fmt(t); }
@@ -777,8 +811,8 @@ async function openVoice(it){
     if (blob) {
       var url = URL.createObjectURL(blob); V.urls.push(url);
       var au = new Audio(); au.preload = 'metadata'; au.src = url;
-      var pb = document.createElement('button'); pb.type = 'button'; pb.className = 'vp'; pb.setAttribute('aria-label', 'تشغيل أو إيقاف التسجيل'); pb.innerHTML = PLAY_SVG;
-      var rg = document.createElement('input'); rg.type = 'range'; rg.min = 0; rg.max = 1000; rg.step = 1; rg.value = 0; rg.setAttribute('aria-label', 'موضع التسجيل');
+      var pb = document.createElement('button'); pb.type = 'button'; pb.className = 'vp'; pb.setAttribute('aria-label', 'تشغيل أو إيقاف ' + p.name); pb.innerHTML = PLAY_SVG;
+      var rg = document.createElement('input'); rg.type = 'range'; rg.min = 0; rg.max = 1000; rg.step = 1; rg.value = 0; rg.setAttribute('aria-label', 'موضع ' + p.name);
       var tt = document.createElement('span'); tt.className = 'vt'; tt.textContent = fmt(0) + ' من ' + fmt(p.dur);
       bar.insertBefore(pb, b); bar.appendChild(rg); bar.appendChild(tt);
       V.audios.push(au); paper.classList.add('live');
@@ -796,7 +830,10 @@ async function openVoice(it){
           if (window.getSelection && String(window.getSelection()).length) return; /* selecting text to copy, not jumping */
           V.audios.forEach(function(o){ if (o !== au) o.pause(); });
           au.currentTime = segs[i].t; au.play().catch(function(){});
-        }); });
+        });
+        var ts = row.querySelector('.ts'); ts.removeAttribute('aria-hidden'); ts.tabIndex = 0; ts.setAttribute('role', 'button'); ts.setAttribute('aria-label', 'اسمع من ' + tsText(segs[i].t));
+        ts.addEventListener('keydown', function(e){ if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); row.click(); } });
+        });
         au.addEventListener('timeupdate', function(){
           var t = au.currentTime, cur = -1;
           for (var i = 0; i < segs.length; i++) { if (segs[i].t <= t + 0.3) cur = i; else break; }
@@ -851,7 +888,29 @@ function saveToLib(name, text, note, engine, extra){
 function updateLib(id, patch){
   var lib = lsGet(LIB_KEY, []);
   lib.forEach(function(x){ if (x.id === id) Object.assign(x, patch); });
-  lsSet(LIB_KEY, lib);
+  return lsSet(LIB_KEY, lib);
+}
+/* a deleted notebook can come back for eight seconds; its recordings and saved voice leave the device after that */
+var undoT = null, undoDo = null;
+function offerUndo(it, at){
+  clearTimeout(undoT);
+  $('toast-t').textContent = 'انحذف «' + it.name + '»'; $('toast').hidden = false;
+  undoDo = function(){
+    var lib = lsGet(LIB_KEY, []); lib.splice(Math.min(at, lib.length), 0, it);
+    if (!lsSet(LIB_KEY, lib)) { $('toast-t').textContent = 'ما قدرنا نرجّعه لأن المساحة امتلأت.'; return; }
+    clearTimeout(undoT); $('toast').hidden = true; if (S.view === 'library') renderLibrary();
+  };
+  undoT = setTimeout(function(){ $('toast').hidden = true; undoDo = null; sweepAudio(); gSweep(); }, 8000);
+}
+$('undo').addEventListener('click', function(){ if (undoDo) undoDo(); });
+/* recordings that no notebook has any more */
+async function sweepAudio(){
+  try {
+    var db = await idb(), keep = lsGet(LIB_KEY, null); if (!Array.isArray(keep)) return;
+    keep = keep.map(function(x){ return x.id; }); if (V) keep.push(V.item.id);
+    var st = db.transaction('a', 'readwrite').objectStore('a'), q = st.getAllKeys();
+    q.onsuccess = function(){ q.result.forEach(function(k){ if (keep.indexOf(String(k).split(':')[0]) < 0) st.delete(k); }); };
+  } catch (e) {}
 }
 function renderLibrary(){
   var lib = lsGet(LIB_KEY, []), box = $('lib'); box.textContent = '';
@@ -874,13 +933,16 @@ function renderLibrary(){
     var open = document.createElement('button'); open.type = 'button'; open.className = 'main'; open.textContent = voice ? 'افتح' : (it.pos ? 'أكمل الاستماع' : 'استمع');
     open.addEventListener('click', function(){ if (voice) openVoice(it); else openPlayer(it); });
     var del = document.createElement('button'); del.type = 'button'; del.textContent = 'حذف';
-    var armed = false;
+    del.setAttribute('aria-label', 'حذف ' + it.name); open.setAttribute('aria-label', open.textContent + ' ' + it.name);
+    var armed = 0;
     del.addEventListener('click', function(){
-      if (!armed) { armed = true; del.textContent = 'تأكيد الحذف'; setTimeout(function(){ armed = false; del.textContent = 'حذف'; }, 5000); return; }
-      lsSet(LIB_KEY, lsGet(LIB_KEY, []).filter(function(x){ return x.id !== it.id; }));
-      if (it.kind === 'voice') blobDelAll(it.id);
+      if (!armed) { armed = Date.now(); del.textContent = 'تأكيد الحذف'; del.setAttribute('aria-label', 'تأكيد حذف ' + it.name); setTimeout(function(){ armed = 0; del.textContent = 'حذف'; del.setAttribute('aria-label', 'حذف ' + it.name); }, 5000); return; }
+      if (Date.now() - armed < 600) return;  /* a double tap is not a confirmation */
+      var all = lsGet(LIB_KEY, []), at = all.findIndex(function(x){ return x.id === it.id; }), gone = all[at];
+      if (at < 0 || !lsSet(LIB_KEY, all.filter(function(x){ return x.id !== it.id; }))) { renderLibrary(); return; }
       if (P && P.item.id === it.id) { pausePlayer(); P = null; $('nav-player').hidden = true; }
-      gSweep();
+      if (V && V.item.id === it.id) { stopVoiceAudio(); V = null; }
+      offerUndo(gone, at);
       renderLibrary();
     });
     acts.appendChild(open); acts.appendChild(del);
@@ -1046,12 +1108,12 @@ function fillPage(box, idxs, first){
   idxs.forEach(function(i, k){
     var s = P.sents[i];
     if (s.heading && (k === 0 || s.ln !== lastLn)) {
-      var h = document.createElement('h3'); h.className = 's'; h.dataset.i = i; h.textContent = s.t.replace(/[.:،]+$/, '');
+      var h = document.createElement('h3'); h.className = 's'; h.dataset.i = i; h.tabIndex = -1; h.textContent = s.t.replace(/[.:،]+$/, '');
       h.addEventListener('click', function(){ jump(i, true); });
       box.appendChild(h); lastLn = s.ln; para = null; return;
     }
     if (s.ln !== lastLn || !para) { para = document.createElement('p'); para.className = 'txt'; box.appendChild(para); lastLn = s.ln; }
-    var sp = document.createElement('span'); sp.className = 's'; sp.dataset.i = i; sp.textContent = s.t + ' ';
+    var sp = document.createElement('span'); sp.className = 's'; sp.dataset.i = i; sp.tabIndex = -1; sp.setAttribute('role', 'button'); sp.textContent = s.t + ' ';
     sp.addEventListener('click', function(){ jump(i, true); });
     para.appendChild(sp);
   });
@@ -1064,14 +1126,29 @@ function markCur(){
     el.classList.toggle('cur', i === P.idx);
     el.classList.toggle('done', i < P.idx);
     el.classList.toggle('mark-b', marks.indexOf(i) >= 0);
+    el.tabIndex = i === P.idx ? 0 : -1;
   });
+  var one = document.querySelector('#book .s[tabindex="0"]') || document.querySelector('#book .s'); if (one) one.tabIndex = 0;
 }
 function scrollCur(){
   var el = document.querySelector('#book .s[data-i="' + P.idx + '"]');
   if (!el) return;
   var box = el.closest('.page');
-  box.scrollTop = Math.max(0, el.offsetTop - box.clientHeight / 3);
+  if (getComputedStyle(box).overflowY !== 'visible') { box.scrollTop = Math.max(0, el.offsetTop - box.clientHeight / 3); return; }
+  /* on a phone the whole page moves with the reading, unless the reader is moving it or editing */
+  if (Date.now() - movedAt < 4000 || !$('edit-card').hidden) return;
+  var q = el.getBoundingClientRect();
+  if (q.top < 60 || q.bottom > innerHeight - 110) window.scrollTo({ top: Math.max(0, scrollY + q.top - innerHeight / 3), behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
 }
+var movedAt = 0;
+['touchmove', 'wheel'].forEach(function(ev){ document.addEventListener(ev, function(){ movedAt = Date.now(); }, { passive: true }); });
+$('book').addEventListener('keydown', function(e){
+  var el = e.target.closest('.s'); if (!el) return;
+  if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.stopPropagation(); jump(+el.dataset.i, true); return; }
+  if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
+  var all = [].slice.call(document.querySelectorAll('#book .s')), to = all[all.indexOf(el) + (e.key === 'ArrowDown' ? 1 : -1)];
+  e.preventDefault(); if (to) to.focus();
+});
 $('pg-prev').addEventListener('click', function(){ var i = P.pages.indexOf(P.viewPage); if (i > 0) { P.viewPage = P.pages[i - 1]; renderBook(false); } });
 $('pg-next').addEventListener('click', function(){ var i = P.pages.indexOf(P.viewPage); if (i < P.pages.length - 1) { P.viewPage = P.pages[i + 1]; renderBook(false); } });
 
@@ -1294,6 +1371,11 @@ function sentenceUrl(i){
   }
   return loaded[key];
 }
+/* the words changed: sound made from the old words is never played again */
+function forgetSound(){
+  Object.keys(loaded).forEach(function(k){ loaded[k].then(function(u){ setTimeout(function(){ URL.revokeObjectURL(u); }, 3000); }).catch(function(){}); });
+  loaded = {}; audio.pause(); audio.removeAttribute('src'); delete audio.dataset.i;
+}
 function prefetch(i){ if (P && i < P.sents.length) sentenceUrl(i).catch(function(){}); }
 function dropOld(cur){
   Object.keys(loaded).forEach(function(key){
@@ -1310,7 +1392,7 @@ async function playIdx(){
   if (P.sents[my].page !== P.viewPage) renderBook(true); else markCur();
   scrollCur(); savePos(); ui(); setPlaying(true);
   $('buffering').hidden = true;
-  $('buffering').textContent = gOn() ? 'نجهّز الصوت… ثواني بس.' : 'نجهّز الجملة… (تأكد من اتصال الإنترنت)';
+  $('buffering').textContent = 'نجهّز الصوت… ثواني بس.';
   var slow = setTimeout(function(){ if (P && P.idx === my) $('buffering').hidden = false; }, 1200);
   try {
     var url = await sentenceUrl(my);
@@ -1336,6 +1418,7 @@ async function playIdx(){
       waitTimer = setTimeout(function(){ if (P && P.playing && P.idx === my) { P.idx++; playIdx(); } }, gap);
     };
     await audio.play();
+    lockScreen();
     if (P) P.gTries = 0;
     if ($('p-err').querySelector('.alt')) showErr('p-err', '');
   } catch (e) {
@@ -1362,6 +1445,19 @@ function unlockSound(){
   if (p) p.catch(function(){ if (audio.src === u) { audio.removeAttribute('src'); delete audio.dataset.open; } });
 }
 ['click', 'touchend', 'keydown'].forEach(function(ev){ document.addEventListener(ev, unlockSound, true); });
+/* the lock screen and headsets: the notebook's name, and moving between sentences */
+function lockScreen(){
+  if (!('mediaSession' in navigator) || !window.MediaMetadata || !P) return;
+  try {
+    var m = navigator.mediaSession;
+    if (!m.metadata || m.metadata.title !== P.item.name) m.metadata = new MediaMetadata({ title: P.item.name, artist: 'همس', artwork: [{ src: '/icon.png' }] });
+    if (lockScreen.on) return; lockScreen.on = true;
+    m.setActionHandler('play', function(){ if (P && !P.playing) togglePlay(); });
+    m.setActionHandler('pause', function(){ if (P && P.playing) togglePlay(); });
+    m.setActionHandler('nexttrack', function(){ if (P) jump(P.idx + 1); });
+    m.setActionHandler('previoustrack', function(){ if (P) jump(P.idx - 1); });
+  } catch (e) {}
+}
 function togglePlay(){
   if (!P) return;
   showErr('p-err', '');
@@ -1400,7 +1496,10 @@ $('seek').addEventListener('change', function(){ seeking = false; if (P) seekTim
 document.addEventListener('keydown', function(e){
   if (S.view !== 'player' || /TEXTAREA|SELECT/.test(e.target.tagName)) return;
   if (e.target.type === 'range' && e.code !== 'Space') return;  /* the arrows move the slider itself */
-  if (e.code === 'Space') { e.preventDefault(); togglePlay(); }
+  if (e.code === 'Space') {
+    if (e.target !== document.body && e.target.closest('button,a,input[type=checkbox]') && e.target.matches(':focus-visible')) return;  /* the key belongs to the button in use */
+    e.preventDefault(); togglePlay();
+  }
   else if (e.code === 'ArrowLeft') { e.preventDefault(); skip(-10); }
   else if (e.code === 'ArrowRight') { e.preventDefault(); skip(10); }
 });
@@ -1468,8 +1567,10 @@ $('apply-txt').addEventListener('click', function(){
     return Math.min(i, now.length - 1);
   };
   var patch = { text: t, pos: at(P.idx), marks: (P.item.marks || []).filter(function(i){ return i < old.length; }).map(at).filter(function(i, k, a){ return a.indexOf(i) === k; }) };
-  Object.assign(P.item, patch); updateLib(P.item.id, patch);
+  pausePlayer(); forgetSound();
+  Object.assign(P.item, patch); var kept = updateLib(P.item.id, patch);
   openPlayer(P.item);
+  if (!kept) showErr('p-err', 'تعديلك يشتغل الحين، بس ما انحفظ لأن مساحة الموقع في جهازك امتلأت. احذف دفاتر قديمة من «دفاتري» وطبّق التعديل مرة ثانية.');
 });
 
 /* save the tape (download the whole reading as one audio file) */
@@ -1527,7 +1628,7 @@ $('export').addEventListener('click', async function(){
 })();
 
 window.__dafter = { speakable: speakable, buildSents: buildSents };
-setMode('doc'); refreshStatus();
+setMode('doc'); refreshStatus(); sweepAudio();
 show(lsGet(LIB_KEY, []).length ? 'library' : 'home');
 })();
 </script>

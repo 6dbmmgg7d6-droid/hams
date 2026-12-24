@@ -1026,6 +1026,8 @@ def prepare_worker(job, src: Path, name: str, use_claude: bool):
         job["status"] = "error"
         job["error"] = str(e) if str(e) in ("cancelled", "bad_pdf", "empty", "timeout", "ai_busy") else "failed"
         job["detail"] = repr(e)[:400]
+    finally:  # the uploaded file is not kept on the server
+        shutil.rmtree(src.parent, ignore_errors=True)
 
 
 # ---------------------------------------------------------------- password (only on the online server)
@@ -1188,7 +1190,7 @@ def fix_latin(t):
     return re.sub(r"[A-Za-z]+", lambda m: LATIN_SAID.get(m.group(0).lower(), m.group(0)), t)
 
 
-def sm_transcribe(path, dur=0.0, vocab=None):
+def sm_transcribe(path, dur=0.0, vocab=None, job=None):
     """Speechmatics: hears Saudi Arabic far better than the others. Returns [(start_seconds, sentence), ...]."""
     import requests
     cfg = {"type": "transcription", "transcription_config": {"language": "ar", "operating_point": "enhanced"}}
@@ -1206,6 +1208,12 @@ def sm_transcribe(path, dur=0.0, vocab=None):
     deadline = time.time() + 90 + (dur or 600) * 0.8
     while True:
         time.sleep(1.5)
+        if job and job.get("cancel"):  # stopped by the user: their side drops the recording too
+            try:
+                requests.delete(f"{SM_URL}/jobs/{jid}", params={"force": "true"}, headers=hdr, timeout=15)
+            except Exception:
+                pass
+            raise RuntimeError("cancelled")
         st = requests.get(f"{SM_URL}/jobs/{jid}", headers=hdr, timeout=30).json().get("job", {}).get("status")
         if st == "done":
             break
@@ -1328,6 +1336,8 @@ def groq_transcribe(path, dur=0.0, job=None):
     folder = Path(path).parent
     pieces = []
     for k in range(len(cuts) - 1):
+        if job and job.get("cancel"):
+            raise RuntimeError("cancelled")
         a, b = cuts[k], cuts[k + 1]
         if b - a < 0.4:
             continue
@@ -1922,7 +1932,12 @@ def transcribe_worker(job, files, style, lang, vocab=None):
         job["stage"] = "نجهّز التسجيل…" if n == 1 else f"نجهّز التسجيلات ({n})"
         job["progress"] = 0.05
 
+        def go_on():  # «إيقاف» stops the work here too, not only on the screen
+            if job.get("cancel"):
+                raise RuntimeError("cancelled")
+
         def one(f):
+            go_on()
             src, name = f
             dur = audio_seconds(src)
             if dur > MAX_AUDIO_MIN * 60:
@@ -1950,7 +1965,7 @@ def transcribe_worker(job, files, style, lang, vocab=None):
                 job["stage"] = "نسمع التسجيل ونكتبه…" if n == 1 else job["stage"]
                 from concurrent.futures import ThreadPoolExecutor as _TP
                 with _TP(max_workers=2) as ex2:  # the second hearing (Groq) at the same time: it catches some words
-                    f_sm = ex2.submit(sm_transcribe, src, dur, vocab)
+                    f_sm = ex2.submit(sm_transcribe, src, dur, vocab, job)
                     f_wh = ex2.submit(groq_transcribe, src, dur, job) if GROQ_KEY else None
                     try:
                         raw, accurate = f_sm.result(), True
@@ -1963,6 +1978,7 @@ def transcribe_worker(job, files, style, lang, vocab=None):
                         alog(f"[groq] second hearing skipped: {e!r}"[:160])
                 if raw is None and second:
                     raw, second = second, None
+            go_on()
             if raw is None and GEMINI_KEY and GROQ_KEY and not SM_KEY:
                 # Google hears Saudi speech well: one quick try (no waiting when it is busy), Groq right after if not
                 job["stage"] = "المساعد الذكي يسمع ويكتب…" if n == 1 else job["stage"]
@@ -1980,12 +1996,14 @@ def transcribe_worker(job, files, style, lang, vocab=None):
                 if raw is None:
                     job["stage"] = "نسمع التسجيل ونكتبه…" if n == 1 else job["stage"]
                     raw = groq_transcribe(src, dur, job)  # from the original recording, not the compressed copy
+                go_on()
                 segs = None
                 job["stage"] = "نرتّب النص…" if n == 1 else job["stage"]
                 try:
                     segs = groq_tidy(style, lang, raw, dur, job, accurate, vocab, align_alt(raw, second)) if GROQ_KEY else None
                 except ClaudeUnavailable as e:
                     alog(f"[groq-chat] tidy failed: {e!r}"[:200])
+                go_on()
                 if not segs and GEMINI_KEY:  # last try: Google's assistant, briefly
                     try:
                         segs = parse_voice(ask_gemini(tidy_prompt(style, lang, raw, accurate), timeout=60, budget=45), dur)
@@ -2025,7 +2043,7 @@ def transcribe_worker(job, files, style, lang, vocab=None):
         job["status"], job["error"] = "error", "ai_busy"
     except Exception as e:
         job["status"] = "error"
-        job["error"] = str(e) if str(e) in ("too_long", "bad_audio") else "failed"
+        job["error"] = str(e) if str(e) in ("too_long", "bad_audio", "cancelled") else "failed"
         job["detail"] = repr(e)[:400]
     finally:  # the recordings are not kept on the server
         for src, _ in files:
